@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.mlai/browser/
+*.log
+.DS_Store

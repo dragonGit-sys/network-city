@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Jaringan Warga — Simulator NOC, SOC &amp; RT/RW Net</title>
+    <meta
+      name="description"
+      content="Kelola jaringan RT/RW net di diorama Kebayoran Baru dari data OpenStreetMap: tarik fiber ke rumah warga, tangani alarm NOC, dan tangkis serangan di SOC."
+    />
+    <meta name="theme-color" content="#0a1213" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a1213'/%3E%3Cpath d='M8 20h4v4H8zm6-6h4v10h-4zm6-6h4v16h-4z' fill='%232fd4c4'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas
+        id="viewport"
+        aria-label="Peta kota 3D Kebayoran Baru. Klik ODP lalu klik rumah warga untuk menarik kabel fiber."
+      ></canvas>
+      <div id="label-layer" class="label-layer" aria-hidden="true"></div>
+
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div class="brand-text">
+            <strong>Jaringan Warga</strong>
+            <span class="brand-sub">NOC · SOC · Kebayoran Baru</span>
+          </div>
+        </div>
+
+        <div class="metrics" role="group" aria-label="Status perusahaan">
+          <div class="metric">
+            <span class="metric-label">Kas</span>
+            <strong class="metric-value" id="m-money">Rp 0</strong>
+          </div>
+          <div class="metric metric-sla">
+            <span class="metric-label">SLA</span>
+            <strong class="metric-value" id="m-sla">100%</strong>
+            <span class="meter" aria-hidden="true"><i id="m-sla-bar"></i></span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Reputasi</span>
+            <strong class="metric-value" id="m-rep">50</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Pelanggan</span>
+            <strong class="metric-value" id="m-subs">0</strong>
+          </div>
+          <div class="metric metric-time">
+            <span class="metric-label">Hari</span>
+            <strong class="metric-value" id="m-day">1<span>/7</span></strong>
+            <span class="metric-note" id="m-clock">08:00</span>
+            <span class="metric-note" id="m-weather">Cerah</span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button class="icon-btn queue-btn" id="btn-tickets" type="button" aria-label="Buka antrean tiket">
+            Tiket <span class="badge" id="m-ticket-count">0</span>
+          </button>
+          <button class="icon-btn" id="btn-pause" type="button" aria-label="Jeda simulasi" aria-pressed="false">
+            <span class="btn-glyph" id="pause-glyph">❚❚</span>
+          </button>
+          <button class="icon-btn" id="btn-speed" type="button" aria-label="Ubah kecepatan simulasi">1×</button>
+          <button class="icon-btn" id="btn-help" type="button" aria-label="Buka panduan">?</button>
+        </div>
+      </header>
+
+      <aside class="queue" id="queue" aria-label="Antrean tiket">
+        <div class="queue-head">
+          <h2>Antrean</h2>
+          <button class="link-btn" id="queue-close" type="button" aria-label="Tutup antrean">Tutup</button>
+        </div>
+        <div class="queue-list" id="queue-list"></div>
+        <p class="queue-empty" id="queue-empty">Belum ada tiket. Warga masih tenang.</p>
+      </aside>
+
+      <section class="panel" id="panel" aria-live="polite" hidden></section>
+
+      <div class="toolbar" role="toolbar" aria-label="Alat kerja">
+        <button class="tool" data-tool="inspect" type="button" aria-pressed="true">
+          <span class="tool-icon" aria-hidden="true">◎</span>
+          <span class="tool-text"><b>Periksa</b><i>1</i></span>
+        </button>
+        <button class="tool" data-tool="cable" type="button" aria-pressed="false">
+          <span class="tool-icon" aria-hidden="true">⌁</span>
+          <span class="tool-text"><b>Kabel</b><i>2</i></span>
+        </button>
+        <button class="tool" data-tool="terminal" type="button" aria-pressed="false">
+          <span class="tool-icon" aria-hidden="true">▮</span>
+          <span class="tool-text"><b>Terminal</b><i>3</i></span>
+        </button>
+      </div>
+
+      <div class="hint" id="hint">
+        <span id="hint-text">Klik ODP lalu klik rumah warga · WASD geser · Q/E putar · scroll zoom · Space jeda</span>
+      </div>
+
+      <div class="toasts" id="toasts" aria-live="polite"></div>
+
+      <div class="overlay" id="overlay">
+        <div class="overlay-card" id="overlay-card"></div>
+      </div>
+    </div>
+
+    <noscript>Game ini butuh JavaScript aktif.</noscript>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
