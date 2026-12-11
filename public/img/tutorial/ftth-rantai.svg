@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" font-family="Space Grotesk, Segoe UI, sans-serif">
+  <rect width="480" height="360" rx="14" fill="#0a1617"/>
+  <text x="24" y="38" fill="#93aaa7" font-size="13" letter-spacing="2">RANTAI FTTH</text>
+  <text x="24" y="62" fill="#eaf3f1" font-size="19" font-weight="700">Dari data center sampai rumah</text>
+
+  <!-- jalur -->
+  <path d="M86 170 H190" stroke="#5aa9ff" stroke-width="5" stroke-linecap="round"/>
+  <path d="M244 170 H316" stroke="#2fd4c4" stroke-width="4" stroke-linecap="round"/>
+  <path d="M362 160 Q392 118 420 128" stroke="#2fd4c4" stroke-width="2.5" fill="none" stroke-dasharray="5 4"/>
+  <path d="M362 172 Q396 176 420 190" stroke="#2fd4c4" stroke-width="2.5" fill="none" stroke-dasharray="5 4"/>
+  <path d="M362 182 Q384 230 420 246" stroke="#2fd4c4" stroke-width="2.5" fill="none" stroke-dasharray="5 4"/>
+
+  <!-- data center -->
+  <rect x="28" y="128" width="58" height="84" rx="6" fill="#17272b" stroke="#eaf3f1" stroke-width="2"/>
+  <rect x="38" y="142" width="38" height="8" rx="2" fill="#2fd4c4"/>
+  <rect x="38" y="158" width="38" height="8" rx="2" fill="#2fd4c4" opacity=".6"/>
+  <rect x="38" y="174" width="38" height="8" rx="2" fill="#2fd4c4" opacity=".35"/>
+  <text x="57" y="236" fill="#eaf3f1" font-size="14" font-weight="700" text-anchor="middle">OLT</text>
+  <text x="57" y="254" fill="#93aaa7" font-size="12" text-anchor="middle">data center</text>
+
+  <!-- ODC -->
+  <rect x="190" y="142" width="54" height="56" rx="6" fill="#2a2416" stroke="#f2a63f" stroke-width="2"/>
+  <text x="217" y="176" fill="#f2a63f" font-size="15" font-weight="700" text-anchor="middle">1:4</text>
+  <text x="217" y="222" fill="#eaf3f1" font-size="14" font-weight="700" text-anchor="middle">ODC</text>
+  <text x="217" y="240" fill="#93aaa7" font-size="12" text-anchor="middle">kabinet</text>
+
+  <!-- ODP tiang -->
+  <rect x="335" y="118" width="6" height="104" fill="#a7aca4"/>
+  <rect x="322" y="150" width="32" height="34" rx="4" fill="#0f2a28" stroke="#2fd4c4" stroke-width="2"/>
+  <text x="338" y="172" fill="#2fd4c4" font-size="12" font-weight="700" text-anchor="middle">1:8</text>
+  <text x="338" y="246" fill="#eaf3f1" font-size="14" font-weight="700" text-anchor="middle">ODP</text>
+  <text x="338" y="264" fill="#93aaa7" font-size="12" text-anchor="middle">tiang</text>
+
+  <!-- rumah -->
+  <g fill="#17272b" stroke="#eaf3f1" stroke-width="1.6">
+    <path d="M420 128 l16 -14 l16 14 v18 h-32z"/>
+    <path d="M420 190 l16 -14 l16 14 v18 h-32z"/>
+    <path d="M420 246 l16 -14 l16 14 v18 h-32z"/>
+  </g>
+  <text x="436" y="292" fill="#93aaa7" font-size="12" text-anchor="middle">rumah</text>
+
+  <!-- label kabel -->
+  <text x="138" y="158" fill="#5aa9ff" font-size="12" text-anchor="middle">feeder 96 core</text>
+  <text x="280" y="158" fill="#2fd4c4" font-size="12" text-anchor="middle">distribusi</text>
+  <text x="392" y="112" fill="#2fd4c4" font-size="12" text-anchor="middle">drop</text>
+
+  <rect x="24" y="304" width="432" height="36" rx="8" fill="#101d1f" stroke="#24403f"/>
+  <text x="240" y="327" fill="#eaf3f1" font-size="13.5" text-anchor="middle">1 port PON × 1:4 × 1:8 = <tspan fill="#d7f03a" font-weight="700">32 rumah</tspan></text>
+</svg>

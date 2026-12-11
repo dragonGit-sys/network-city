@@ -3,3 +3,4 @@ dist/
 .mlai/browser/
 *.log
 .DS_Store
+.env.lab

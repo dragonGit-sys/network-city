@@ -1,6 +1,6 @@
 import { findPath } from './pathfind.js';
 import { rupiahShort } from '../util/format.js';
-import { SOC_PLAYBOOK } from '../state/game.js';
+import { SOC_PLAYBOOK, networkStats, odcCapacity } from '../state/game.js';
 
 const HELP = [
   { text: 'Perintah tersedia:', tone: 'dim' },
@@ -8,8 +8,9 @@ const HELP = [
   { text: '  ping <titik>        cek jangkauan, contoh: ping ODP-03', tone: 'dim' },
   { text: '  traceroute <titik>  lacak hop dari POP', tone: 'dim' },
   { text: '  dispatch <titik>    kirim teknisi ke lokasi alarm', tone: 'dim' },
-  { text: '  backbone <odp> <udara|galian>  tarik jalur ke ODP', tone: 'dim' },
-  { text: '  extend <odp>        jadikan ODP server cabang', tone: 'dim' },
+  { text: '  kabel <odc|odp> <udara|galian>  tarik feeder/distribusi', tone: 'dim' },
+  { text: '  core                kapasitas OLT, feeder, splitter', tone: 'dim' },
+  { text: '  lab connect         buka lab konfigurasi RouterOS (butuh npm run lab)', tone: 'dim' },
   { text: '  status              ringkasan jaringan & kas', tone: 'dim' },
   { text: '  clear               bersihkan layar', tone: 'dim' },
 ];
@@ -99,13 +100,30 @@ export function runCommand(game, raw, ctx) {
       const id = normalizeId(arg ?? 'POP');
       const node = ctx.topology.nodes.get(id);
       if (!node) return { lines: [{ text: `Titik ${id} tidak ada.`, tone: 'bad' }] };
-      if (node.kind === 'odp' && !node.fed) {
+      if (node.kind !== 'pop' && !node.fed) {
         return {
           lines: [
-            { text: `${id} belum tersambung ke ODC — tidak ada backbone.`, tone: 'bad' },
-            { text: `→ Tarik jalur dulu: backbone ${id} udara|galian`, tone: 'warn' },
+            { text: `${id} belum tersambung${node.kind === 'odp' ? ' ke ODC' : ' ke data center'}.`, tone: 'bad' },
+            { text: `→ Tarik kabel dulu: kabel ${id} udara|galian`, tone: 'warn' },
           ],
         };
+      }
+      if (node.kind === 'odp') {
+        const odc = ctx.topology.nodes.get(node.odcId);
+        const ticket0 = game.tickets.find((t) => t.state === 'open' && t.type === 'noc' && t.payload.odpId === id);
+        if (ticket0) ticket0.payload.diagnosed = true;
+        const lines = [
+          { text: `traceroute ke ${id} (optik):`, tone: 'dim' },
+          { text: ` 1  OLT data center   PON #${odc?.splitters ?? 1}`, tone: 'dim' },
+          { text: ` 2  ${odc?.id ?? 'ODC'} splitter 1:4   ${odc?.feeder?.meters ?? 0} m feeder`, tone: 'dim' },
+        ];
+        if (ticket0?.payload.symptom === 'los') {
+          lines.push({ text: ` 3  * * *  ${id} tidak menjawab (core #${node.distCore})`, tone: 'bad' });
+          lines.push({ text: '→ Putus di kabel distribusi. Jalankan dispatch untuk kirim teknisi.', tone: 'warn' });
+        } else {
+          lines.push({ text: ` 3  ${id} splitter 1:8   ${node.backbone?.meters ?? 0} m distribusi · core #${node.distCore}`, tone: ticket0 ? 'warn' : 'ok' });
+        }
+        return { lines };
       }
       const path = findPath(game.topology.graph, game.topology.pop.nodeId, node.nodeId);
       if (!path) return { lines: [{ text: 'POP tidak menemukan rute ke titik itu.', tone: 'bad' }] };
@@ -145,44 +163,47 @@ export function runCommand(game, raw, ctx) {
       };
     }
 
+    case 'kabel':
     case 'backbone': {
       const id = normalizeId(arg ?? '');
       const mode = (rest[1] ?? 'udara').toLowerCase();
-      if (!id) return { lines: [{ text: 'Pakai: backbone ODP-03 udara|galian', tone: 'dim' }] };
+      if (!id) return { lines: [{ text: 'Pakai: kabel ODC-1 udara|galian  atau  kabel ODP-03 galian', tone: 'dim' }] };
       if (mode !== 'udara' && mode !== 'galian') {
         return { lines: [{ text: 'Mode jalur: udara atau galian.', tone: 'dim' }] };
       }
-      const result = ctx.buildBackbone(id, mode);
+      const result = ctx.buildCable(id, mode);
       if (!result.ok) return { lines: [{ text: result.reason, tone: 'bad' }] };
+      const w = result.work;
       return {
         lines: [
-          { text: `Jalur ${mode} ${result.work.meters} m dari ${result.work.from} → ${id} dimulai.`, tone: 'ok' },
-          { text: `Biaya ${rupiahShort(result.work.cost)} · selesai ${Math.round(result.work.seconds)} detik.`, tone: 'dim' },
+          { text: `${w.kind === 'feeder' ? 'Feeder 96 core' : 'Distribusi 12 core'} ${mode} ${w.meters} m dari ${w.from} → ${id} dimulai.`, tone: 'ok' },
+          { text: `Biaya ${rupiahShort(w.cost)} · ${w.poleSpots.length} tiang · selesai ${Math.round(w.seconds)} detik.`, tone: 'dim' },
         ],
       };
     }
 
-    case 'extend': {
-      const id = normalizeId(arg ?? '');
-      if (!id) return { lines: [{ text: 'Pakai: extend ODP-03', tone: 'dim' }] };
-      const result = ctx.startExtension(id);
-      if (!result.ok) return { lines: [{ text: result.reason, tone: 'bad' }] };
-      return {
-        lines: [
-          { text: `Server cabang dipasang di ${id}.`, tone: 'ok' },
-          { text: `Biaya ${rupiahShort(result.work.cost)} · selesai ${Math.round(result.work.seconds)} detik.`, tone: 'dim' },
-        ],
-      };
+    case 'core': {
+      const s = networkStats(game);
+      const lines = [
+        { text: `OLT port PON ${s.pon.used}/${s.pon.total} · 1 PON = 1 core feeder = splitter 1:4 → 4 ODP × 8 = 32 rumah`, tone: 'dim' },
+      ];
+      for (const odc of game.topology.odcs.filter((o) => o.status === 'built')) {
+        const cap = odcCapacity(odc);
+        lines.push({
+          text: `  ${odc.id.padEnd(6)} feeder ${odc.fed ? 'aktif' : 'BELUM'} · core ${cap.feederUsed}/${cap.feederCores} · splitter ${cap.modules}/${cap.maxModules} · output ${cap.outputsUsed}/${cap.outputs}`,
+          tone: odc.fed ? '' : 'warn',
+        });
+      }
+      if (lines.length === 1) lines.push({ text: '  belum ada ODC. Tekan 2 lalu klik di dekat jalan.', tone: 'warn' });
+      return { lines };
     }
 
     case 'status': {
-      const odps = game.topology.odps;
-      const used = odps.reduce((sum, o) => sum + o.used, 0);
-      const ports = odps.reduce((sum, o) => sum + o.ports, 0);
+      const s = networkStats(game);
       const open = game.tickets.filter((t) => t.state === 'open');
       return {
         lines: [
-          { text: `POP ${game.topology.pop.id} · ${odps.length} ODP · ${used}/${ports} port terpakai`, tone: 'dim' },
+          { text: `DC · ${s.odcsFed}/${s.odcs} ODC aktif · ${s.odpsFed}/${s.odps} tiang ODP aktif · ${s.poles} tiang · port ${s.ports.used}/${s.ports.total}`, tone: 'dim' },
           { text: `pelanggan ${game.subscribers} · kas ${rupiahShort(game.money)} · SLA ${Math.round(game.sla)}%`, tone: 'dim' },
           { text: `tiket terbuka ${open.length}`, tone: open.length ? 'warn' : 'ok' },
         ],

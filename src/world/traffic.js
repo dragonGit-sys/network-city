@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../util/rng.js';
+import { findSignalNodes, signalStates, advanceWithSignal } from './signal-logic.js';
+import { createSignalMeshes } from './signals.js';
 
 /**
  * Lalu lintas kota: mobil, sepeda motor, dan pejalan kaki bergerak di atas
@@ -150,7 +152,7 @@ function buildLanes(roads) {
 }
 
 function createFleet(scene, geometry, count, tints, { castShadow = true } = {}) {
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0,  vertexColors: true, flatShading: true });
   const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, count));
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false;
@@ -208,6 +210,12 @@ export function createTraffic(scene, city, { seed = 20261207 } = {}) {
   group.name = 'lalu-lintas';
   scene.add(group);
 
+  // Lampu lalu lintas di persimpangan besar; mobil & motor berhenti di garis stop saat merah.
+  const signals = findSignalNodes(net.nodes, net.edges);
+  const signalAt = new Map(signals.map((sig) => [sig.id, sig]));
+  const signalMeshes = createSignalMeshes(group, signals);
+  let clock = 0;
+
   let driveLength = 0;
   let walkLength = 0;
   for (const edge of net.edges) {
@@ -259,6 +267,8 @@ export function createTraffic(scene, city, { seed = 20261207 } = {}) {
       speed: speedMin + rng() * (speedMax - speedMin),
       ped,
       offset: offset(edge, rng),
+      // Jarak antre tambahan di belakang garis stop supaya kendaraan tidak menumpuk satu titik.
+      q: ped ? 0 : rng() * 11,
     };
     fleet.agents.push(agent);
   }
@@ -309,6 +319,16 @@ export function createTraffic(scene, city, { seed = 20261207 } = {}) {
     mesh.instanceMatrix.needsUpdate = true;
   }
 
+  /** Jarak yang boleh ditempuh frame ini, dibatasi lampu di simpang tujuan. */
+  function limitBySignal(agent, edge, move) {
+    if (agent.ped || !signals.length) return move;
+    const sig = signalAt.get(agent.dir === 0 ? edge.b : edge.a);
+    const approach = sig?.byEdge.get(agent.e);
+    if (!approach) return move;
+    const next = advanceWithSignal(agent.s, move, edge.len, approach.stop, agent.q, sig.states[approach.group]);
+    return next - agent.s;
+  }
+
   function step(agent) {
     const edge = net.edges[agent.e];
     let guard = 0;
@@ -325,13 +345,17 @@ export function createTraffic(scene, city, { seed = 20261207 } = {}) {
 
   return {
     group,
-    counts: { cars: carCount, bikes: bikeCount, peds: pedCount },
+    counts: { cars: carCount, bikes: bikeCount, peds: pedCount, signals: signals.length },
+    signals,
     update(dt) {
       if (!(dt > 0)) return;
+      clock += dt;
+      for (const sig of signals) sig.states = signalStates(sig, clock);
+      signalMeshes.update();
       for (const fleet of [cars, bikes, peds]) {
         for (const agent of fleet.agents) {
           const edge = net.edges[agent.e];
-          agent.s += agent.speed * dt;
+          agent.s += limitBySignal(agent, edge, agent.speed * dt);
           if (agent.s > edge.len) step(agent);
         }
         place(fleet);

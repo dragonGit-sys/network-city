@@ -3,21 +3,59 @@ import { rupiah, countdown, decibel, clockLabel } from '../util/format.js';
 import {
   SOC_OPTIONS,
   SOC_PLAYBOOK,
-  backbonePlan,
-  extensionPlan,
+  cablePlan,
+  planInfo,
   workFor,
   workProgress,
+  networkStats,
+  odcCapacity,
+  fiberToOdp,
+  ponUsed,
+  configRewardFactor,
+  buildProgress,
+  delegationInfo,
 } from '../state/game.js';
-import { SERVER_EXTEND_PORTS } from '../state/network.js';
+import { buildStageLabel } from '../world/construction-math.js';
+import {
+  OLT_PON_PORTS,
+  FEEDER_CORES,
+  DIST_CORES,
+  ODC_SPLIT,
+  ODP_SPLIT,
+  linkBudget,
+} from '../state/network.js';
 import { ODP_RADIUS } from '../state/topology.js';
+import { regionOf } from '../state/regions.js';
+import { contactFor, stageOf, PLANS } from '../state/citizens.js';
+import { avatarSvg, clockAt } from './citizen.js';
 
-const KIND_LABEL = { rtnet: 'RT/RW net', noc: 'NOC', soc: 'SOC' };
-const TONE = { rtnet: 'var(--rtnet)', noc: 'var(--noc)', soc: 'var(--soc)' };
+const KIND_LABEL = { rtnet: 'RT/RW net', noc: 'NOC', soc: 'SOC', config: 'Konfigurasi' };
+const SKILL_LABEL = { noc: 'Teknisi NOC', security: 'Security', engineer: 'Network Engineer' };
+const TONE = { rtnet: 'var(--rtnet)', noc: 'var(--noc)', soc: 'var(--soc)', config: 'var(--config)' };
 const MODE_LABEL = { udara: 'kabel udara', galian: 'galian tanah' };
+const CABLE_LABEL = { feeder: `Feeder ${FEEDER_CORES} core`, distribusi: `Distribusi ${DIST_CORES} core` };
+const NODE_TITLE = { pop: 'Data center', odc: 'ODC', odp: 'Tiang ODP' };
+
+const esc = (text) =>
+  String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 
 function durasi(seconds) {
   if (seconds < 60) return `${Math.max(1, Math.round(seconds))} dtk`;
   return `${Math.floor(seconds / 60)} mnt ${Math.round(seconds % 60)} dtk`;
+}
+
+/** Status tiap rumah di tiket area: belum terjangkau / ODP belum aktif / siap / terpasang. */
+export function areaProgress(ctx, ticket) {
+  const out = { total: 0, covered: 0, ready: 0, installed: ticket.payload.installed };
+  for (const id of ticket.payload.houseIds) {
+    const house = ctx.game.housesById.get(id);
+    if (!house || house.installed) continue;
+    out.total += 1;
+    const odp = house.odpId ? ctx.topology.nodes.get(house.odpId) : null;
+    if (odp) out.covered += 1;
+    if (odp && odp.status === 'built' && odp.fed && odp.used < odp.ports) out.ready += 1;
+  }
+  return out;
 }
 
 export function createPanels(root, { onAction, onCommand }) {
@@ -40,131 +78,294 @@ export function createPanels(root, { onAction, onCommand }) {
     return header(`${KIND_LABEL[ticket.type]} · ${ticket.id}`, ticket.title, TONE[ticket.type]);
   }
 
-  function backboneSection(game, odpId) {
-    const work = workFor(game, odpId);
+  function cell(label, value, live = '', wide = false) {
+    return `<div class="readout-cell${wide ? ' wide' : ''}"><span>${label}</span><strong${live ? ` data-live="${live}"` : ''}>${value}</strong></div>`;
+  }
+
+  /** Bagian tarik kabel feeder (ke ODC) atau distribusi (ke ODP). */
+  function cableSection(game, node) {
+    const work = workFor(game, node.id);
     if (work) {
-      const label = work.kind === 'extension' ? 'Server cabang' : `Jalur ${MODE_LABEL[work.mode]}`;
       return `
-        <div class="backbone" data-live="backbone">
+        <div class="backbone">
           <div class="backbone-head">
-            <span class="backbone-kicker">Sedang dikerjakan</span>
+            <span class="backbone-kicker">${CABLE_LABEL[work.kind]} dikerjakan</span>
             <strong data-live="bb-eta">${durasi(work.doneAt - game.elapsed)}</strong>
           </div>
-          <div class="progress">
-            <div class="progress-track"><i data-live="bb-bar" style="width:0%"></i></div>
-          </div>
-          <p class="backbone-note">${label} ${work.meters} m dari ${work.from} → ${work.odpId}.</p>
+          <div class="progress"><div class="progress-track"><i data-live="bb-bar" style="width:0%"></i></div></div>
+          <p class="backbone-note">${MODE_LABEL[work.mode]} ${work.meters} m dari ${work.from} → ${work.targetId}${work.poleSpots.length ? ` · ${work.poleSpots.length} tiang penyangga` : ''}.</p>
         </div>`;
     }
-
-    const plan = backbonePlan(game, odpId);
+    if (node.fed) return '';
+    const plan = cablePlan(game, node.id);
     if (!plan) return '';
-
+    if (plan.blocked && !plan.udara) {
+      return `<div class="backbone"><span class="backbone-kicker">Belum bisa ditarik</span><p class="backbone-note">${plan.blocked}</p></div>`;
+    }
+    const isFeeder = plan.kind === 'feeder';
+    const core = isFeeder
+      ? `Memakai 1 core feeder + 1 port PON OLT (${ponUsed(game)}/${OLT_PON_PORTS} terpakai).`
+      : `Memakai 1 output splitter 1:${ODC_SPLIT} di ${plan.from} (${plan.odc.outputsUsed}/${plan.odc.outputs})${plan.module ? ` · output penuh, tambah modul splitter ${rupiah(plan.module.cost)}` : ''}.`;
+    const poles = plan.udara.poles;
     return `
-      <div class="backbone" data-live="backbone">
-        <p class="backbone-note">
-          <span class="backbone-kicker">Backbone belum ada</span><br />
-          ${odpId} belum tersambung ke sumber · ${plan.meters} m dari ${plan.from}. Tarik jalur dulu, baru drop ke rumah bisa dipasang.
-        </p>
+      <div class="backbone">
+        <div class="backbone-head">
+          <span class="backbone-kicker">${CABLE_LABEL[plan.kind]}</span>
+          <strong>${plan.meters} m dari ${plan.from}</strong>
+        </div>
+        <p class="backbone-note">${core}</p>
+        ${plan.blocked ? `<p class="backbone-note" data-tone="bad">${plan.blocked}</p>` : ''}
         <div class="choice-grid">
-          <button class="choice" data-action="backbone:udara" type="button">
-            <span><b>Kabel udara</b><em>${rupiah(plan.udara.cost)} · ${durasi(plan.udara.seconds)}</em></span>
+          <button class="choice" data-action="cable:udara" data-preview="udara" type="button" ${plan.blocked ? 'disabled' : ''}>
+            <span><b>Kabel udara</b><em>${rupiah(plan.udara.cost)} · ${durasi(plan.udara.seconds)} · ${poles.fresh} tiang baru${poles.reused ? `, ${poles.reused} tiang kamu dipakai` : ''}</em></span>
           </button>
-          <button class="choice" data-action="backbone:galian" type="button">
-            <span><b>Galian tanah</b><em>${rupiah(plan.galian.cost)} · ${durasi(plan.galian.seconds)}</em></span>
+          <button class="choice" data-action="cable:galian" data-preview="galian" type="button" ${plan.blocked ? 'disabled' : ''}>
+            <span><b>Galian tanah</b><em>${rupiah(plan.galian.cost)} · ${durasi(plan.galian.seconds)} · tanpa tiang, tahan cuaca</em></span>
           </button>
+        </div>
+        <div class="route-edit">
+          <button class="btn" data-action="cable-flip" type="button" ${plan.blocked ? 'disabled' : ''} title="Pindahkan seluruh rute dan tiangnya ke bahu jalan seberang">⇄ Pindah ke seberang jalan</button>
+          ${plan.edited ? '<button class="btn btn-ghost" data-action="cable-reset" type="button">Kembalikan otomatis</button>' : ''}
+        </div>
+        <p class="backbone-note">${plan.edited ? '<b>Rute diatur manual.</b> ' : ''}Pita menyala = rute kabel di bahu jalan, tiang kuning = tiang baru. <b>Drag tiang kuning</b> di peta untuk menggesernya, misalnya ke bahu seberang supaya sejajar. Bisa juga tekan 5 lalu drag dari sumber ke sini.</p>
+      </div>`;
+  }
+
+  function planBody(node, ctx) {
+    const info = planInfo(ctx.game, node.id);
+    const isOdp = node.kind === 'odp';
+    const source = info?.source
+      ? `${info.source.meters} m dari ${info.source.from}`
+      : isOdp
+        ? 'belum ada ODC aktif'
+        : 'tidak ada rute';
+    return `
+      <div class="panel-body">
+        <p class="panel-lede"><strong>Rencana.</strong> Drag ikon di peta untuk menggeser ke kiri/kanan jalan${isOdp ? ' sampai lingkaran jangkauan menutup rumah warga' : ''}. Belum dibayar sebelum dipasang.</p>
+        <div class="readout">
+          ${isOdp ? cell(`Rumah dalam ${ODP_RADIUS} m`, info.reach, 'reach') : cell('Port PON OLT', `${ponUsed(ctx.game)}/${OLT_PON_PORTS}`)}
+          ${cell(isOdp ? 'Ke ODC aktif' : 'Rute ke data center', source, 'source')}
+          ${cell('Biaya pasang', rupiah(info.cost))}
+          ${cell('Kapasitas', isOdp ? `splitter 1:${ODP_SPLIT} · ${ODP_SPLIT} rumah` : `1:${ODC_SPLIT} × 12 modul`)}
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" data-action="confirm" type="button">Pasang ${isOdp ? 'tiang' : 'ODC'} · ${rupiah(info.cost)}</button>
+          <button class="btn btn-ghost" data-action="cancel-plan" type="button">Batal</button>
         </div>
       </div>`;
   }
 
-  function candidateList(ticket) {
-    const candidates = ticket.payload.candidates ?? [];
-    if (!candidates.length) return '';
-    const selected = ticket.payload.odpId;
-    const locked = ticket.payload.installed > 0;
+  function popBody(node, ctx) {
+    const s = networkStats(ctx.game);
     return `
-      <div class="cand-block">
-        <div class="cand-head">
-          <span>Calon area</span>
-          <em>diurutkan dari yang terdekat ke data center</em>
+      <div class="panel-body">
+        <p class="panel-lede">Data center pusat: OLT ${OLT_PON_PORTS} port PON, server NOC/SOC, chiller dan genset. Semua feeder ${FEEDER_CORES} core berangkat dari sini ke ODC.</p>
+        <div class="readout">
+          ${cell('Wilayah', regionOf(ctx.game.region).name, '', true)}
+          ${cell('Tantangan', regionOf(ctx.game.region).traits.join(' · '), '', true)}
+          ${cell('Port PON OLT', `${s.pon.used}/${s.pon.total}`)}
+          ${cell('ODC aktif', `${s.odcsFed}/${s.odcs}`)}
+          ${cell('Tiang ODP aktif', `${s.odpsFed}/${s.odps}`)}
+          ${cell('Port rumah', `${s.ports.used}/${s.ports.total}`)}
+          ${cell('Rasio split', `1:${ODC_SPLIT} × 1:${ODP_SPLIT} = 1:${ODC_SPLIT * ODP_SPLIT}`, '', true)}
         </div>
-        <div class="cand-list">
-          ${candidates
-            .map((c, index) => {
-              const meters = Number.isFinite(c.meters) ? `${c.meters} m` : '—';
-              return `
-              <button class="cand${c.odpId === selected ? ' is-on' : ''}" data-action="pick-odp:${c.odpId}" type="button" ${locked ? 'disabled' : ''}>
-                <span class="cand-rank">${index + 1}</span>
-                <span class="cand-copy"><b>${c.odpId}</b><em>${meters} dari DC · ${c.houses} rumah</em></span>
-              </button>`;
-            })
-            .join('')}
+        <div class="btn-row">
+          <button class="btn btn-primary" data-action="dc-open" type="button">Masuk data center</button>
+          <button class="btn" data-action="tool:odc" type="button">Bangun ODC</button>
+          <button class="btn" data-action="focus" type="button">Fokus kamera</button>
         </div>
       </div>`;
   }
 
-  function needStepper(ticket, ctx) {
-    const odp = ctx.topology.nodes.get(ticket.payload.odpId);
-    const freeHouses = odp?.houses?.filter((h) => !h.installed).length ?? 0;
-    const max = Math.max(1, Math.min(freeHouses, (odp?.ports ?? 1) - (odp?.used ?? 0)));
-    const need = ticket.payload.need;
+  function odcBody(node, ctx) {
+    const cap = odcCapacity(node);
+    const feeder = node.feeder ? `${MODE_LABEL[node.feeder.mode]} ${node.feeder.meters} m` : 'belum ada';
+    const odps = ctx.topology.odps.filter((o) => o.odcId === node.id);
     return `
-      <div class="need-row">
-        <span class="need-label">Target pasang</span>
-        <div class="stepper">
-          <button class="step-btn" data-action="need:-1" type="button" aria-label="Kurangi target" ${need <= 1 ? 'disabled' : ''}>−</button>
-          <strong data-live="need">${need}</strong>
-          <button class="step-btn" data-action="need:+1" type="button" aria-label="Tambah target" ${need >= max ? 'disabled' : ''}>+</button>
+      <div class="panel-body">
+        <p class="panel-lede">Optical Distribution Cabinet. Satu core feeder masuk ke splitter 1:${ODC_SPLIT}; tiap output jadi satu core distribusi ke tiang ODP.</p>
+        <div class="readout">
+          ${cell('Feeder dari DC', feeder, '', true)}
+          ${cell('Core feeder', `${cap.feederUsed}/${cap.feederCores}`)}
+          ${cell('Modul splitter', `${cap.modules}/${cap.maxModules}`)}
+          ${cell('Output terpakai', `${cap.outputsUsed}/${cap.outputs}`)}
+          ${cell('Tiang ODP', odps.length ? odps.map((o) => o.id).join(', ') : '—')}
         </div>
-        <em data-live="need-max">maks ${max} rumah</em>
+        ${cableSection(ctx.game, node)}
+        <div class="btn-row">
+          ${node.fed ? '<button class="btn btn-primary" data-action="tool:odp" type="button">Pasang tiang ODP</button>' : ''}
+          <button class="btn" data-action="focus" type="button">Fokus kamera</button>
+          <button class="btn btn-danger" data-action="demolish" type="button">Bongkar</button>
+        </div>
       </div>`;
+  }
+
+  function odpBody(node, ctx) {
+    const free = node.houses.filter((h) => !h.installed).length;
+    const installed = node.houses.filter((h) => h.installed).length;
+    const fiber = fiberToOdp(ctx.game, node);
+    const budget = node.fed ? linkBudget({ ...fiber, drop: 0 }) : null;
+    const active = ctx.game.tickets.find((t) => t.state === 'open' && t.payload.odpId === node.id);
+    return `
+      <div class="panel-body">
+        <p class="panel-lede">Tiang ODP dengan splitter 1:${ODP_SPLIT}. Drop 1 core ke rumah dalam radius ${ODP_RADIUS} m.</p>
+        <div class="readout">
+          ${cell('Port terpakai', `${node.used}/${node.ports}`, 'ports')}
+          ${cell('Rumah tersambung', installed)}
+          ${cell('Calon dalam jangkauan', free)}
+          ${cell('Core distribusi', node.distCore ? `#${node.distCore} dari ${node.odcId}` : '—')}
+          ${cell('Redaman sampai ODP', budget ? decibel(budget.ont) : 'belum tersambung', '', true)}
+        </div>
+        ${cableSection(ctx.game, node)}
+        <div class="btn-row">
+          <button class="btn" data-action="focus" type="button">Fokus kamera</button>
+          ${active ? `<button class="btn btn-primary" data-action="open-ticket:${active.id}" type="button">Buka ${active.id}</button>` : ''}
+          <button class="btn btn-danger" data-action="demolish" type="button">Bongkar</button>
+        </div>
+      </div>`;
+  }
+
+  function buildingBody(node, ctx) {
+    const p = buildProgress(ctx.game, node);
+    const isOdp = node.kind === 'odp';
+    return `
+      <div class="panel-body">
+        <p class="panel-lede"><strong>Sedang dibangun.</strong> ${isOdp ? 'Kru menggali pondasi, menegakkan tiang, lalu memasang kotak ODP dan splitter 1:' + ODP_SPLIT + '.' : 'Kru mengecor alas, memasang kabinet, lalu modul splitter 1:' + ODC_SPLIT + '.'} Kabel baru bisa ditarik setelah selesai.</p>
+        <div class="backbone">
+          <div class="backbone-head">
+            <span class="backbone-kicker">${isOdp ? 'Tiang ODP' : 'Kabinet ODC'} dibangun</span>
+            <strong data-live="build-eta">${durasi(p?.remaining ?? 0)}</strong>
+          </div>
+          <div class="progress"><div class="progress-track"><i data-live="build-bar" style="width:${Math.round((p?.ratio ?? 0) * 100)}%"></i></div></div>
+          <p class="backbone-note" data-live="build-stage">${buildStageLabel(node.kind, p?.ratio ?? 0)}</p>
+          <p class="backbone-note">${builderLine(ctx.game, node)}</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn" data-action="focus" type="button">Fokus kamera</button>
+        </div>
+      </div>`;
+  }
+
+  /** Siapa yang mengerjakan: kru Lapangan yang ditugaskan, atau keterangan bahwa tidak ada kru bebas. */
+  function builderLine(game, node) {
+    const member = game.crew.members.find((m) => m.id === node.build?.crewId);
+    if (member) return `Dikerjakan ${member.name} (Lapangan ${'★'.repeat(member.level)}).`;
+    return game.tutorial?.active ? '' : 'Tidak ada kru Lapangan yang bebas: dikerjakan lebih lambat.';
+  }
+
+  function nodeBody(node, ctx) {
+    if (node.status === 'plan') return planBody(node, ctx);
+    if (node.status === 'building') return buildingBody(node, ctx);
+    if (node.kind === 'pop') return popBody(node, ctx);
+    if (node.kind === 'odc') return odcBody(node, ctx);
+    return odpBody(node, ctx);
   }
 
   function rtnetBody(ticket, ctx) {
-    const odp = ctx.topology.nodes.get(ticket.payload.odpId);
-    const fed = odp?.fed;
+    const p = areaProgress(ctx, ticket);
     return `
       <div class="panel-body">
+        ${citizenStrip(ticket, ctx)}
         <p class="panel-lede">${ticket.summary}</p>
-        ${candidateList(ticket)}
-        ${needStepper(ticket, ctx)}
-        ${backboneSection(ctx.game, ticket.payload.odpId)}
         <div class="progress">
           <div class="progress-track"><i data-live="progress" style="width:0%"></i></div>
           <span class="progress-label" data-live="progress-label">0/${ticket.payload.need}</span>
         </div>
         <ol class="steps">
-          <li data-step="area">Pilih satu area calon</li>
-          <li data-step="backbone">Pastikan backbone <span data-live="bb-target">${ticket.targetId}</span> tersambung</li>
-          <li data-step="house">Fokus lalu klik rumah warga dalam radius ${ODP_RADIUS} m</li>
-          <li data-step="finish">Sambungkan sampai target terpenuhi</li>
+          <li data-step="cover">Pasang tiang ODP yang lingkarannya menutup rumah ber-tanda (<span data-live="covered">${p.covered}</span>/${p.total} terjangkau)</li>
+          <li data-step="fed">Tarik kabel distribusi dari ODC ke tiang itu (<span data-live="ready">${p.ready}</span> rumah siap)</li>
+          <li data-step="drop">Alat Kabel: klik rumah bertanda teal untuk tarik drop</li>
+          <li data-step="finish">Sambungkan ${ticket.payload.need} rumah</li>
         </ol>
         <div class="readout">
-          <div class="readout-cell"><span>Jarak drop</span><strong data-live="meters">—</strong></div>
-          <div class="readout-cell"><span>Redaman ONT</span><strong data-live="ont">—</strong></div>
-          <div class="readout-cell"><span>Biaya material</span><strong data-live="cost">—</strong></div>
-          <div class="readout-cell"><span>Port <span data-live="port-target">${ticket.targetId}</span></span><strong data-live="ports">—</strong></div>
+          ${cell('Jarak drop', '—', 'meters')}
+          ${cell('Redaman ONT', '—', 'ont')}
+          ${cell('Biaya material', '—', 'cost')}
+          ${cell('Lewat ODP', '—', 'via')}
         </div>
         <div class="btn-row">
-          <button class="btn btn-primary" data-action="focus" type="button">Fokus ke ${ticket.targetId}</button>
-          <button class="btn btn-ghost" data-action="tool:cable" type="button" ${fed ? '' : 'disabled'}>Alat kabel</button>
+          <button class="btn${stageOf(ticket) === 'install' ? ' btn-primary' : ''}" data-action="focus" type="button">Fokus area</button>
+          <button class="btn" data-action="tool:odp" type="button">Tiang ODP</button>
+          <button class="btn" data-action="tool:cable" type="button">Kabel drop</button>
         </div>
       </div>`;
   }
 
-  function nocBody(ticket) {
+  /** Perwakilan warga, tahap permintaan, dan janji jadwal di atas panel tiket pasang. */
+  function citizenStrip(ticket, ctx) {
+    const person = contactFor(ticket);
+    const stage = stageOf(ticket);
+    const p = ticket.payload;
+    const plan = p.plan ? PLANS[p.plan] : null;
+    const line = {
+      request: 'Kak, kapan gang kami bisa disurvei?',
+      survey: 'Jadi paket yang mana, Kak?',
+      schedule: 'Kapan teknisinya datang, Kak?',
+      install: p.installed ? 'Yang sudah nyambung senang sekali!' : 'Warga sudah siap di rumah, Kak.',
+    }[stage];
+    const steps = [
+      ['Survei', stage !== 'request'],
+      [plan ? plan.label.split(' ')[0] : 'Paket', Boolean(plan)],
+      [p.promise ? `Janji ${clockAt(ctx.game, p.promise.at)}` : stage === 'install' ? 'Antre' : 'Jadwal', stage === 'install'],
+    ];
+    return `
+      <div class="cz-strip">
+        <span class="cz-face">${avatarSvg(person, { mood: stage === 'install' && p.installed ? 'happy' : 'neutral', size: 52 })}</span>
+        <div class="cz-strip-copy">
+          <b>${esc(person.display)}</b>
+          <span>${esc(person.role)}</span>
+          <p>“${line}”</p>
+        </div>
+      </div>
+      <div class="cz-row">
+        <ol class="cz-track">${steps.map(([label, done]) => `<li data-done="${done}">${esc(label)}</li>`).join('')}</ol>
+        ${talkButton(ticket)}
+      </div>
+      ${p.promise ? '<p class="cz-promise" data-live="promise"></p>' : ''}`;
+  }
+
+  function talkButton(ticket) {
+    const label = { request: 'Temui warga', survey: 'Lihat daftar rumah', schedule: 'Atur jadwal', install: 'Bicara dengan warga' }[stageOf(ticket)];
+    return `<button class="btn${stageOf(ticket) === 'install' ? '' : ' btn-primary'}" data-action="citizen" type="button">${label}</button>`;
+  }
+
+  /** Pilihan "serahkan ke kru" untuk tiket NOC/SOC/konfigurasi, atau status kru yang sedang mengerjakannya. */
+  function delegateBlock(ticket, ctx) {
+    const d = ticket.payload.delegate;
+    if (d) {
+      const member = ctx.game.crew.members.find((m) => m.id === d.memberId);
+      return `<div class="delegate-box" data-state="busy">
+        <strong>${esc(member?.name ?? 'Kru')} sedang menangani</strong>
+        <span data-live="delegate-left">—</span>
+        <span class="crew-progress"><i data-live="delegate-bar" style="width:0%"></i></span>
+      </div>`;
+    }
+    const info = delegationInfo(ctx.game, ticket.id);
+    if (!info.ok) {
+      if (info.reason === 'Latihan tutorial dikerjakan sendiri.' || info.reason === 'Tiket ini kamu tangani sendiri.') return '';
+      return `<div class="delegate-box" data-state="off"><button class="btn btn-ghost" type="button" disabled>Serahkan ke kru</button><small>${esc(info.reason)}</small></div>`;
+    }
+    const m = info.member;
+    return `<div class="delegate-box">
+      <button class="btn" data-action="delegate:${esc(ticket.id)}" type="button">Serahkan ke ${esc(m.name)} (${esc(SKILL_LABEL[info.skill])} ${'★'.repeat(m.level)})</button>
+      <small>±${info.seconds} dtk${info.success < 1 ? ` · peluang ${Math.round(info.success * 100)}%` : ''}${info.late ? ' · mungkin terlambat' : ''}${ticket.type === 'config' ? ' · hadiah 80%' : ''}</small>
+    </div>`;
+  }
+
+  function nocBody(ticket, ctx) {
     const odp = ticket.payload.odpId;
     return `
       <div class="panel-body">
         <p class="panel-lede">${ticket.summary} Diagnosa dulu lewat terminal, lalu kirim teknisi.</p>
+        ${delegateBlock(ticket, ctx)}
         <ol class="steps">
           <li data-step="alarms">Jalankan <strong>alarms</strong> untuk daftar gangguan</li>
           <li data-step="ping">Cek link dengan <strong>ping ${odp}</strong> atau <strong>traceroute ${odp}</strong></li>
           <li data-step="dispatch">Kirim teknisi dengan <strong>dispatch ${odp}</strong></li>
         </ol>
         <div class="readout">
-          <div class="readout-cell"><span>Gejala</span><strong data-live="symptom">${ticket.payload.symptom === 'los' ? 'LOS' : 'Latensi'}</strong></div>
-          <div class="readout-cell"><span>Teknisi</span><strong data-live="van">Standby</strong></div>
+          ${cell('Gejala', ticket.payload.symptom === 'los' ? 'LOS' : 'Latensi', 'symptom')}
+          ${cell('Teknisi', 'Standby', 'van')}
         </div>
         <div class="panel-terminal-slot"></div>
         <div class="btn-row">
@@ -173,11 +374,12 @@ export function createPanels(root, { onAction, onCommand }) {
       </div>`;
   }
 
-  function socBody(ticket) {
+  function socBody(ticket, ctx) {
     const play = SOC_PLAYBOOK[ticket.payload.attack];
     return `
       <div class="panel-body">
         <p class="panel-lede">${play.intel}</p>
+        ${delegateBlock(ticket, ctx)}
         <div class="progress">
           <div class="progress-track"><i data-live="timer" style="width:100%"></i></div>
           <span class="progress-label" data-live="countdown">—</span>
@@ -194,75 +396,34 @@ export function createPanels(root, { onAction, onCommand }) {
       </div>`;
   }
 
+  function configBody(ticket, ctx) {
+    const p = ticket.payload;
+    return `
+      <div class="panel-body">
+        <p class="panel-lede">${esc(ticket.summary)}</p>
+        ${delegateBlock(ticket, ctx)}
+        <ol class="steps">
+          ${p.objectives.map((label, i) => `<li data-step="obj-${i}">${esc(label)}</li>`).join('')}
+        </ol>
+        <div class="readout">
+          ${cell('Sisa waktu', '—', 'cfg-time')}
+          ${cell('Percobaan', '0', 'cfg-attempts')}
+          ${cell('Petunjuk', `0/${p.hintCount}`, 'cfg-hints')}
+          ${cell('Hadiah', rupiah(p.reward.money), 'cfg-reward')}
+        </div>
+        <div class="panel-terminal-slot"></div>
+        <div class="btn-row">
+          <button class="btn btn-primary" data-action="lab-open" type="button">${p.started ? 'Lanjut di lab' : 'Buka lab'}</button>
+          <button class="btn" data-action="lab-submit" type="button" ${p.started ? '' : 'disabled'}>Kumpulkan</button>
+        </div>
+      </div>`;
+  }
+
   function terminalBody() {
     return `
       <div class="panel-body">
         <p class="panel-lede">Semua perintah jaringan lewat sini. Ketik <strong>help</strong> untuk daftar perintah.</p>
         <div class="panel-terminal-slot"></div>
-      </div>`;
-  }
-
-  function odpBody(node, ctx) {
-    const installed = node.houses?.filter((h) => h.installed).length ?? 0;
-    const active = ctx.game.tickets.find(
-      (t) => t.state === 'open' && (t.payload.odpId === node.id || t.payload.nodeId === node.id),
-    );
-    const isOdp = node.kind === 'odp';
-    const work = isOdp ? workFor(ctx.game, node.id) : null;
-    const plan = isOdp && !work ? backbonePlan(ctx.game, node.id) : null;
-    const extension = isOdp && !work ? extensionPlan(ctx.game, node.id) : null;
-    const backboneText = node.fed
-      ? `${node.backbone?.from ?? 'sumber'} · ${MODE_LABEL[node.backbone?.mode ?? 'udara']} · ${node.backbone?.meters ?? 0} m`
-      : work
-        ? `${MODE_LABEL[work.mode]} ${work.meters} m · ${durasi(work.doneAt - ctx.game.elapsed)} lagi`
-        : plan
-          ? `belum ada · ${plan.meters} m dari ${plan.from}`
-          : 'belum ada';
-
-    return `
-      <div class="panel-body">
-        <p class="panel-lede">${isOdp ? 'Titik distribusi optik. Menampung drop fiber ke rumah di sekitarnya.' : node.kind === 'odc' ? 'Titik kabel optik. Membagi feeder ke beberapa ODP.' : 'Point of Presence. Pusat uplink, server, dan perangkat keamanan.'}</p>
-        <div class="readout">
-          <div class="readout-cell"><span>Port terpakai</span><strong data-live="ports">${node.used ?? 0}/${node.ports ?? '—'}</strong></div>
-          <div class="readout-cell"><span>Rumah tersambung</span><strong>${installed}</strong></div>
-          <div class="readout-cell"><span>Kandidat</span><strong>${node.houses?.length ?? 0}</strong></div>
-          <div class="readout-cell"><span>Tiket aktif</span><strong>${active ? active.id : '—'}</strong></div>
-        </div>
-        ${isOdp ? `<div class="readout"><div class="readout-cell wide"><span>Backbone</span><strong data-live="bb-detail">${backboneText}</strong></div></div>` : ''}
-        ${
-          node.kind === 'pop'
-            ? `<div class="readout">
-                 <div class="readout-cell"><span>ODP tersambung</span><strong>${ctx.topology.odps.filter((o) => o.fed).length}/${ctx.topology.odps.length}</strong></div>
-                 <div class="readout-cell"><span>Port pelanggan</span><strong>${ctx.topology.odps.reduce((a, o) => a + o.used, 0)}/${ctx.topology.odps.reduce((a, o) => a + o.ports, 0)}</strong></div>
-                 <div class="readout-cell"><span>ODC</span><strong>${ctx.topology.odcs.length}</strong></div>
-                 <div class="readout-cell"><span>Uplink</span><strong>10 Gbps</strong></div>
-               </div>
-               <p class="backbone-note">Data center pusat: OLT, server NOC/SOC, chiller dan genset. Semua feeder ODC berangkat dari sini.</p>`
-            : ''
-        }
-        ${
-          isOdp && node.extension
-            ? `<p class="backbone-note">Server cabang aktif: melayani ODP tetangga dan menambah ${SERVER_EXTEND_PORTS} port.</p>`
-            : ''
-        }
-        <div class="btn-row">
-          <button class="btn" data-action="focus" type="button">Fokus kamera</button>
-          ${active ? `<button class="btn btn-primary" data-action="open-ticket:${active.id}" type="button">Buka ${active.id}</button>` : ''}
-        </div>
-        ${
-          extension
-            ? `<div class="backbone">
-                 <div class="backbone-head">
-                   <span class="backbone-kicker">Server cabang</span>
-                   <strong>${rupiah(extension.cost)}</strong>
-                 </div>
-                 <p class="backbone-note">Jadikan ${node.id} server cabang: menambah ${SERVER_EXTEND_PORTS} port dan memperpendek backbone ODP tetangga. Termasuk tarik ${extension.meters} m dari ${extension.from} · ${durasi(extension.seconds)}.</p>
-                 <div class="btn-row">
-                   <button class="btn btn-primary" data-action="extend-server" type="button">Pasang server cabang</button>
-                 </div>
-               </div>`
-            : ''
-        }
       </div>`;
   }
 
@@ -272,16 +433,26 @@ export function createPanels(root, { onAction, onCommand }) {
     if (next.kind === 'ticket') {
       const { ticket } = next;
       const body =
-        ticket.type === 'rtnet' ? rtnetBody(ticket, ctx) : ticket.type === 'noc' ? nocBody(ticket) : socBody(ticket);
+        ticket.type === 'rtnet'
+          ? rtnetBody(ticket, ctx)
+          : ticket.type === 'noc'
+            ? nocBody(ticket, ctx)
+            : ticket.type === 'config'
+              ? configBody(ticket, ctx)
+              : socBody(ticket, ctx);
       html = ticketHeader(ticket) + body;
     } else if (next.kind === 'terminal') {
       html = header('Terminal NOC', 'Perintah jaringan', 'var(--noc)') + terminalBody();
     } else if (next.kind === 'node') {
-      html = header(
-        next.node.kind.toUpperCase(),
-        next.node.id,
-        next.node.kind === 'odp' ? 'var(--accent)' : 'var(--amber)',
-      ) + odpBody(next.node, ctx);
+      const node = next.node;
+      const kicker =
+        node.status === 'plan'
+          ? `${NODE_TITLE[node.kind]} · rencana`
+          : node.status === 'building'
+            ? `${NODE_TITLE[node.kind]} · dibangun`
+            : NODE_TITLE[node.kind];
+      const tone = node.kind === 'odp' ? 'var(--accent)' : node.kind === 'pop' ? 'var(--text)' : 'var(--amber)';
+      html = header(kicker, node.id, tone) + nodeBody(node, ctx);
     }
 
     root.innerHTML = html;
@@ -295,111 +466,126 @@ export function createPanels(root, { onAction, onCommand }) {
     refresh(ctx);
   }
 
+  const setText = (key, text, tone) => {
+    const el = root.querySelector(`[data-live="${key}"]`);
+    if (!el) return;
+    el.textContent = text;
+    if (tone !== undefined) el.dataset.tone = tone;
+  };
+
+  function refreshWork(ctx, targetId) {
+    const work = workFor(ctx.game, targetId);
+    const bar = root.querySelector('[data-live="bb-bar"]');
+    if (work && bar) {
+      const progress = workProgress(ctx.game, work);
+      bar.style.width = `${Math.round(progress.ratio * 100)}%`;
+      setText('bb-eta', durasi(progress.remaining));
+    }
+  }
+
   function refresh(ctx) {
     if (!view) return;
 
-    if (view.kind === 'ticket' && view.ticket.type === 'rtnet') {
-      const ticket = view.ticket;
-      const odp = ctx.topology.nodes.get(ticket.payload.odpId);
-      const installed = ticket.payload.installed;
-      const need = ticket.payload.need;
-      const bar = root.querySelector('[data-live="progress"]');
-      const label = root.querySelector('[data-live="progress-label"]');
-      if (bar) bar.style.width = `${Math.min(100, (installed / need) * 100)}%`;
-      if (label) label.textContent = `${installed}/${need}`;
-
-      const stepArea = root.querySelector('[data-step="area"]');
-      if (stepArea) stepArea.dataset.done = 'true';
-      const stepBackbone = root.querySelector('[data-step="backbone"]');
-      if (stepBackbone) stepBackbone.dataset.done = odp?.fed ? 'true' : 'false';
-      const stepHouse = root.querySelector('[data-step="house"]');
-      if (stepHouse) stepHouse.dataset.done = installed > 0 ? 'true' : 'false';
-      const stepFinish = root.querySelector('[data-step="finish"]');
-      if (stepFinish) stepFinish.dataset.done = installed >= need ? 'true' : 'false';
-
-      const needLabel = root.querySelector('[data-live="need"]');
-      if (needLabel) needLabel.textContent = String(need);
-      root.querySelectorAll('.cand').forEach((button) => {
-        const id = button.dataset.action.slice(9);
-        button.classList.toggle('is-on', id === ticket.payload.odpId);
-        button.disabled = installed > 0;
-      });
-      const focusBtn = root.querySelector('[data-action="focus"]');
-      if (focusBtn) focusBtn.textContent = `Fokus ke ${ticket.payload.odpId}`;
-      const bbTarget = root.querySelector('[data-live="bb-target"]');
-      if (bbTarget) bbTarget.textContent = ticket.payload.odpId;
-      const portTarget = root.querySelector('[data-live="port-target"]');
-      if (portTarget) portTarget.textContent = ticket.payload.odpId;
-      const minus = root.querySelector('[data-action="need:-1"]');
-      if (minus) minus.disabled = need <= Math.max(1, installed);
-      const plus = root.querySelector('[data-action="need:+1"]');
-      if (plus && odp) {
-        const freeHouses = odp.houses.filter((h) => !h.installed).length;
-        const max = Math.max(1, Math.min(freeHouses, odp.ports - odp.used));
-        plus.disabled = need >= max;
-        const needMax = root.querySelector('[data-live="need-max"]');
-        if (needMax) needMax.textContent = `maks ${max} rumah`;
+    if (view.kind === 'node') {
+      const node = view.node;
+      if (node.status === 'plan') {
+        const info = planInfo(ctx.game, node.id);
+        if (info?.reach != null) setText('reach', String(info.reach), info.reach >= 4 ? 'ok' : info.reach ? 'warn' : 'bad');
+        setText('source', info?.source ? `${info.source.meters} m dari ${info.source.from}` : node.kind === 'odp' ? 'belum ada ODC aktif' : 'tidak ada rute');
       }
-
-      const meters = root.querySelector('[data-live="meters"]');
-      const ont = root.querySelector('[data-live="ont"]');
-      const cost = root.querySelector('[data-live="cost"]');
-      const ports = root.querySelector('[data-live="ports"]');
-
-      if (ctx.preview) {
-        meters.textContent = `${Math.round(ctx.preview.meters)} m`;
-        ont.textContent = decibel(ctx.preview.budget.ont);
-        ont.dataset.tone = ctx.preview.budget.ok ? 'ok' : 'bad';
-        cost.textContent = rupiah(ctx.preview.cost);
-      } else {
-        meters.textContent = '—';
-        ont.textContent = '—';
-        ont.dataset.tone = '';
-        cost.textContent = '—';
+      if (node.status === 'building') {
+        const p = buildProgress(ctx.game, node);
+        const bar = root.querySelector('[data-live="build-bar"]');
+        if (p && bar) bar.style.width = `${Math.round(p.ratio * 100)}%`;
+        if (p) {
+          setText('build-eta', durasi(p.remaining));
+          setText('build-stage', buildStageLabel(node.kind, p.ratio));
+        }
       }
-      if (odp) ports.textContent = `${odp.used}/${odp.ports}`;
-
-      const bbWork = workFor(ctx.game, ticket.payload.odpId);
-      const bbBar = root.querySelector('[data-live="bb-bar"]');
-      const bbEta = root.querySelector('[data-live="bb-eta"]');
-      if (bbWork && bbBar && bbEta) {
-        const progress = workProgress(ctx.game, bbWork);
-        bbBar.style.width = `${Math.round(progress.ratio * 100)}%`;
-        bbEta.textContent = durasi(progress.remaining);
-      }
+      refreshWork(ctx, node.id);
+      if (node.kind === 'odp') setText('ports', `${node.used}/${node.ports}`);
     }
 
-    if (view.kind === 'node') {
-      const work = workFor(ctx.game, view.node.id);
-      const detail = root.querySelector('[data-live="bb-detail"]');
-      if (detail && work) {
-        detail.textContent = `${MODE_LABEL[work.mode]} ${work.meters} m · ${durasi(work.doneAt - ctx.game.elapsed)} lagi`;
+    if (view.kind === 'ticket' && view.ticket.type === 'rtnet') {
+      const ticket = view.ticket;
+      const p = areaProgress(ctx, ticket);
+      const { installed, need } = ticket.payload;
+      const bar = root.querySelector('[data-live="progress"]');
+      if (bar) bar.style.width = `${Math.min(100, (installed / need) * 100)}%`;
+      setText('progress-label', `${installed}/${need}`);
+      const promise = ticket.payload.promise;
+      if (promise) {
+        const left = promise.at - ctx.game.elapsed;
+        setText(
+          'promise',
+          left > 0 ? `Janji ke warga sebelum ${clockAt(ctx.game, promise.at)} · sisa ${countdown(left)}` : 'Janji jadwal lewat · reputasi akan turun',
+          left <= 0 ? 'bad' : left < 25 ? 'warn' : '',
+        );
+      }
+      setText('covered', String(p.covered));
+      setText('ready', String(p.ready));
+      const step = (name, done) => {
+        const el = root.querySelector(`[data-step="${name}"]`);
+        if (el) el.dataset.done = done ? 'true' : 'false';
+      };
+      step('cover', p.covered + installed >= need);
+      step('fed', p.ready + installed >= need);
+      step('drop', installed > 0);
+      step('finish', installed >= need);
+
+      if (ctx.preview) {
+        setText('meters', `${Math.round(ctx.preview.meters)} m`);
+        setText('ont', decibel(ctx.preview.budget.ont), ctx.preview.budget.ok ? 'ok' : 'bad');
+        setText('cost', rupiah(ctx.preview.cost));
+        setText('via', ctx.preview.odp.id);
+      } else {
+        setText('meters', '—');
+        setText('ont', '—', '');
+        setText('cost', '—');
+        setText('via', '—');
       }
     }
 
     if (view.kind === 'ticket' && view.ticket.type === 'noc') {
-      const van = root.querySelector('[data-live="van"]');
-      if (van && ctx.vanState) {
-        van.textContent = ctx.vanState.text;
-        van.dataset.tone = ctx.vanState.tone ?? '';
-      }
-      const stepAlarms = root.querySelector('[data-step="alarms"]');
-      if (stepAlarms) stepAlarms.dataset.done = ctx.diagnosed ? 'true' : 'false';
-      const stepPing = root.querySelector('[data-step="ping"]');
-      if (stepPing) stepPing.dataset.done = ctx.diagnosed ? 'true' : 'false';
-      const stepDispatch = root.querySelector('[data-step="dispatch"]');
-      if (stepDispatch) stepDispatch.dataset.done = view.ticket.payload.dispatched ? 'true' : 'false';
+      if (ctx.vanState) setText('van', ctx.vanState.text, ctx.vanState.tone ?? '');
+      const step = (name, done) => {
+        const el = root.querySelector(`[data-step="${name}"]`);
+        if (el) el.dataset.done = done ? 'true' : 'false';
+      };
+      step('alarms', ctx.diagnosed);
+      step('ping', ctx.diagnosed);
+      step('dispatch', view.ticket.payload.dispatched);
+    }
+
+    if (view.kind === 'ticket' && view.ticket.type === 'config') {
+      const p = view.ticket.payload;
+      const remaining = Math.max(0, view.ticket.deadline - ctx.game.elapsed);
+      setText('cfg-time', countdown(remaining), remaining < 30 ? 'bad' : remaining < 90 ? 'warn' : '');
+      setText('cfg-attempts', String(p.attempts));
+      setText('cfg-hints', `${p.hintsUsed}/${p.hintCount}`);
+      setText('cfg-reward', rupiah(Math.round((p.reward.money * configRewardFactor(p.hintsUsed)) / 1000) * 1000));
+      const done = new Map((p.results ?? []).map((r, i) => [i, r.ok]));
+      p.objectives.forEach((_, i) => {
+        const el = root.querySelector(`[data-step="obj-${i}"]`);
+        if (el) el.dataset.done = done.get(i) ? 'true' : 'false';
+      });
+    }
+
+    const delegate = view.kind === 'ticket' ? view.ticket.payload?.delegate : null;
+    if (delegate) {
+      const total = Math.max(1, delegate.doneAt - delegate.startAt);
+      const left = Math.max(0, delegate.doneAt - ctx.game.elapsed);
+      const phase = ctx.game.elapsed < delegate.travelUntil ? 'menuju lokasi' : 'bekerja';
+      setText('delegate-left', `${phase} · sisa ${countdown(left)}`);
+      const bar = root.querySelector('[data-live="delegate-bar"]');
+      if (bar) bar.style.width = `${Math.round((1 - left / total) * 100)}%`;
     }
 
     if (view.kind === 'ticket' && view.ticket.type === 'soc') {
       const remaining = Math.max(0, view.ticket.deadline - ctx.game.elapsed);
       const total = 50;
-      const cd = root.querySelector('[data-live="countdown"]');
+      setText('countdown', countdown(remaining), remaining < 12 ? 'bad' : remaining < 25 ? 'warn' : '');
       const bar = root.querySelector('[data-live="timer"]');
-      if (cd) {
-        cd.textContent = countdown(remaining);
-        cd.dataset.tone = remaining < 12 ? 'bad' : remaining < 25 ? 'warn' : '';
-      }
       if (bar) {
         bar.style.width = `${Math.max(0, Math.min(100, (remaining / total) * 100))}%`;
         bar.style.background = remaining < 12 ? 'var(--danger)' : remaining < 25 ? 'var(--amber)' : 'var(--accent)';
@@ -409,8 +595,13 @@ export function createPanels(root, { onAction, onCommand }) {
 
   root.addEventListener('click', (event) => {
     const button = event.target.closest('[data-action]');
-    if (!button) return;
+    if (!button || button.disabled) return;
     onAction(button.dataset.action);
+  });
+  // Arahkan kursor ke pilihan kabel → pratinjau rute udara/galian di peta.
+  root.addEventListener('mouseover', (event) => {
+    const button = event.target.closest('[data-preview]');
+    if (button) onAction(`preview:${button.dataset.preview}`);
   });
 
   return {

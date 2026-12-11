@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" font-family="Space Grotesk, Segoe UI, sans-serif">
+  <rect width="480" height="360" rx="14" fill="#0a1617"/>
+  <text x="24" y="38" fill="#93aaa7" font-size="13" letter-spacing="2">EFEK KE PELANGGAN</text>
+  <text x="24" y="62" fill="#eaf3f1" font-size="19" font-weight="700">Tepat waktu vs lewat tenggat</text>
+
+  <!-- tiket -->
+  <rect x="24" y="84" width="432" height="58" rx="10" fill="#17272b" stroke="#24403f"/>
+  <rect x="24" y="84" width="4" height="58" fill="#f2a63f"/>
+  <text x="42" y="108" fill="#f2a63f" font-size="12" letter-spacing="1.5">RT/RW NET</text>
+  <text x="42" y="130" fill="#eaf3f1" font-size="15" font-weight="700">Pasang baru RT 04/RW 02</text>
+  <text x="438" y="120" fill="#93aaa7" font-size="16" font-family="IBM Plex Mono, monospace" text-anchor="end">4:12</text>
+
+  <!-- dua kolom -->
+  <rect x="24" y="160" width="208" height="176" rx="10" fill="#0f2420" stroke="#2f6b55"/>
+  <text x="40" y="188" fill="#5fd393" font-size="15" font-weight="700">Selesai</text>
+  <g fill="#c9dad7" font-size="13.5">
+    <text x="40" y="216">+ upah tiket</text>
+    <text x="40" y="240">+ pelanggan baru</text>
+    <text x="40" y="264">+ Rp 45 rb / pelanggan / hari</text>
+    <text x="40" y="288">SLA +2% · reputasi +5</text>
+  </g>
+  <path d="M188 304 l10 10 l18 -22" stroke="#5fd393" stroke-width="4" fill="none" stroke-linecap="round"/>
+
+  <rect x="248" y="160" width="208" height="176" rx="10" fill="#2a1414" stroke="#7a3330"/>
+  <text x="264" y="188" fill="#f2675f" font-size="15" font-weight="700">Lewat tenggat</text>
+  <g fill="#c9dad7" font-size="13.5">
+    <text x="264" y="216">− SLA 7% (NOC 9%)</text>
+    <text x="264" y="240">− reputasi 5</text>
+    <text x="264" y="264">− denda Rp 150 rb</text>
+    <text x="264" y="288">SLA &lt; 55% = kontrak putus</text>
+  </g>
+  <path d="M414 296 l18 18 M432 296 l-18 18" stroke="#f2675f" stroke-width="4" stroke-linecap="round"/>
+</svg>

@@ -9,19 +9,19 @@ export class TechnicianVan {
 
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(5.2, 2.4, 2.4),
-      new THREE.MeshLambertMaterial({ color: 0xe8e2d4 }),
+      new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0,  color: 0xe8e2d4 }),
     );
     body.position.y = 1.7;
 
     const cab = new THREE.Mesh(
       new THREE.BoxGeometry(1.9, 1.7, 2.3),
-      new THREE.MeshLambertMaterial({ color: 0xdfd8c8 }),
+      new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0,  color: 0xdfd8c8 }),
     );
     cab.position.set(2.6, 1.35, 0);
 
     const stripe = new THREE.Mesh(
       new THREE.BoxGeometry(5.21, 0.5, 2.41),
-      new THREE.MeshLambertMaterial({ color: 0x2fd4c4, emissive: 0x0d5a54, emissiveIntensity: 0.8 }),
+      new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0,  color: 0x2fd4c4, emissive: 0x0d5a54, emissiveIntensity: 0.8 }),
     );
     stripe.position.y = 1.5;
 
@@ -32,7 +32,7 @@ export class TechnicianVan {
     beacon.position.set(1.6, 3.05, 0);
 
     const wheelGeo = new THREE.CylinderGeometry(0.62, 0.62, 0.44, 8);
-    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x1a1f20 });
+    const wheelMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0,  color: 0x1a1f20 });
     for (const [x, z] of [[1.9, 1.2], [1.9, -1.2], [-1.7, 1.2], [-1.7, -1.2]]) {
       const wheel = new THREE.Mesh(wheelGeo, wheelMat);
       wheel.rotation.x = Math.PI / 2;
@@ -47,6 +47,8 @@ export class TechnicianVan {
     this.path = [];
     this.index = 0;
     this.speed = 26;
+    // Pengali dari cuaca: hujan/badai membuat van lebih pelan.
+    this.speedMul = 1;
     this.travelled = 0;
     this.total = 0;
     this.state = 'idle';
@@ -70,7 +72,7 @@ export class TechnicianVan {
   }
 
   get eta() {
-    return this.state === 'driving' ? Math.max(0, (this.total - this.travelled) / this.speed) : 0;
+    return this.state === 'driving' ? Math.max(0, (this.total - this.travelled) / (this.speed * this.speedMul)) : 0;
   }
 
   update(dt) {
@@ -81,7 +83,7 @@ export class TechnicianVan {
       return;
     }
 
-    let remaining = this.speed * dt;
+    let remaining = this.speed * this.speedMul * dt;
     while (remaining > 0 && this.index < this.path.length - 1) {
       const current = this.group.position;
       const next = this.path[this.index + 1];

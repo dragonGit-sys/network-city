@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" font-family="Space Grotesk, Segoe UI, sans-serif">
+  <rect width="480" height="360" rx="14" fill="#0a1617"/>
+  <text x="24" y="38" fill="#93aaa7" font-size="13" letter-spacing="2">MODE KABEL</text>
+  <text x="24" y="62" fill="#eaf3f1" font-size="19" font-weight="700">Udara atau galian</text>
+
+  <!-- udara -->
+  <text x="24" y="96" fill="#5aa9ff" font-size="15" font-weight="700">Udara</text>
+  <rect x="0" y="176" width="480" height="8" fill="#2b3a3c"/>
+  <g fill="#a7aca4">
+    <rect x="58" y="104" width="5" height="72"/>
+    <rect x="178" y="104" width="5" height="72"/>
+    <rect x="298" y="104" width="5" height="72"/>
+    <rect x="418" y="104" width="5" height="72"/>
+  </g>
+  <path d="M60 108 Q120 126 180 108 Q240 126 300 108 Q360 126 420 108" stroke="#5aa9ff" stroke-width="3" fill="none"/>
+  <path d="M182 150 H298" stroke="#d7f03a" stroke-width="1.5"/>
+  <path d="M182 144 v12 M298 144 v12" stroke="#d7f03a" stroke-width="1.5"/>
+  <text x="240" y="144" fill="#d7f03a" font-size="13" font-weight="700" text-anchor="middle">±40 m</text>
+  <text x="24" y="208" fill="#c9dad7" font-size="13">Murah · cepat · butuh tiang Rp 300 rb (tiang lama dipakai ulang)</text>
+
+  <!-- galian -->
+  <text x="24" y="246" fill="#c4a27a" font-size="15" font-weight="700">Galian</text>
+  <rect x="0" y="262" width="480" height="8" fill="#2b3a3c"/>
+  <rect x="0" y="270" width="480" height="34" fill="#2a2219"/>
+  <path d="M0 288 H480" stroke="#8c7a62" stroke-width="10"/>
+  <path d="M0 288 H480" stroke="#5aa9ff" stroke-width="3"/>
+  <text x="24" y="330" fill="#c9dad7" font-size="13">Hampir 2× biaya · lebih lambat · tanpa tiang, rapi di bawah tanah</text>
+</svg>

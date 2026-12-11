@@ -1,12 +1,60 @@
 import { rupiahShort, countdown, clockLabel } from '../util/format.js';
-import { DAYS } from '../state/game.js';
+import { rulesFor, starsFor, starHints, targetLabel } from '../state/levels.js';
+import { levelMap, levelResultView, starGlyphs, starHtml, progressLine, campaignSummary, freeEndView, recordsLine } from './level-view.js';
+import { contactFor } from '../state/citizens.js';
+import { challengeProgress, challengeStars, challengeStarLines } from '../state/challenges.js';
+import { ADVISORS, portraitUrl } from './advisor-lines.js';
+import { REGIONS, REGION_ORDER, DEFAULT_REGION, regionOf } from '../state/regions.js';
+import { PRESETS, PRESET_ORDER, SKILLS } from '../state/crew.js';
+
+/** Kartu panduan mengecil sendiri setelah selama ini tanpa langkah baru. */
+const HINT_SHOW_MS = 30_000;
+import { avatarSvg } from './citizen.js';
 
 const $ = (id) => document.getElementById(id);
 
-const TYPE_LABEL = { rtnet: 'RT/RW net', noc: 'NOC', soc: 'SOC' };
-const TYPE_TONE = { rtnet: 'var(--rtnet)', noc: 'var(--noc)', soc: 'var(--soc)' };
+/** Baris bawah kartu antrean pasang baru: wajah + nama warga peminta. */
+function rtnetMeta(ticket) {
+  const person = contactFor(ticket);
+  return `<span class="ticket-meta ticket-person"><span class="ticket-face">${avatarSvg(person, { size: 20 })}</span>${escapeHtml(person.display)} · ${ticket.id}</span>`;
+}
 
-export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTicket, onTool, onHelp, onRestart, onCloseOverlay }) {
+const TYPE_LABEL = { rtnet: 'RT/RW net', noc: 'NOC', soc: 'SOC', config: 'Konfigurasi' };
+const TYPE_TONE = { rtnet: 'var(--rtnet)', noc: 'var(--noc)', soc: 'var(--soc)', config: 'var(--config)' };
+const LAB_LABEL = {
+  off: 'Lab mati',
+  on: 'Lab siap',
+};
+
+export function createHud({
+  onStart,
+  onContinue,
+  onNewGame,
+  onMaterials,
+  onNextLevel,
+  onRetryLevel,
+  onCampaignRestart,
+  onCampaignFinish,
+  onFreeStart,
+  onFreeAgain,
+  onChallengeOpen,
+  onChallengeStart,
+  onChallengeRetry,
+  onChallengeExit,
+  onDemolishConfirm,
+  onRegionChoose,
+  onTeamChoose,
+  isAdvisorOn,
+  onToggleAdvisor,
+  onPause,
+  onSpeed,
+  onToggleQueue,
+  onSelectTicket,
+  onTool,
+  onHelp,
+  onRestart,
+  onCloseOverlay,
+}) {
   const money = $('m-money');
   const sla = $('m-sla');
   const slaBar = $('m-sla-bar');
@@ -15,6 +63,7 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
   const day = $('m-day');
   const clock = $('m-clock');
   const weatherEl = $('m-weather');
+  const regionEl = $('loc-region');
   const ticketCount = $('m-ticket-count');
   const queue = $('queue');
   const queueList = $('queue-list');
@@ -27,8 +76,17 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
   const pauseGlyph = $('pause-glyph');
   const speedBtn = $('btn-speed');
   const tools = [...document.querySelectorAll('.tool')];
+  const slaBox = sla.closest('.metric');
+  const starsEl = $('m-stars');
+  const starEls = [...starsEl.querySelectorAll('[data-star]')];
+  const levelBox = $('m-level-box');
+  const levelLabel = $('m-level-label');
+  const goalEl = $('m-goal');
+  const levelName = $('m-level-name');
 
   let renderedSignature = '';
+  let goalSignature = '';
+  let lastStars = 0;
   let timerNodes = [];
 
   $('btn-tickets').addEventListener('click', onToggleQueue);
@@ -47,15 +105,50 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
     const button = event.target.closest('[data-action]');
     if (!button) return;
     const action = button.dataset.action;
-    if (action === 'start' || action === 'resume') {
+    if (action === 'start' || action === 'start-tutorial' || action === 'start-plain' || action === 'resume') {
       // Kartu ditutup sesudah event klik selesai: menghilangkan tombol yang
       // sedang diklik di tengah event membuat browser menganggap klik batal.
-      setTimeout(hideOverlay, 100);
-      onStart();
+      // Kecuali onStart membuka kartu lain (misalnya pilih wilayah): kartu baru itu tidak boleh ikut tertutup.
+      closeStartCardSoon();
+      startShown = false;
+      onStart({ tutorial: action === 'start-tutorial' ? true : action === 'start-plain' ? false : null });
     }
+    if (action === 'continue') {
+      closeStartCardSoon();
+      startShown = false;
+      onContinue?.();
+    }
+    if (action === 'new') confirmNew();
+    if (action === 'new-confirm') {
+      onNewGame?.();
+      startCard({ tutorialDone: lastStart.tutorialDone, progress: lastStart.progress, free: lastStart.free, challenge: lastStart.challenge });
+    }
+    if (action === 'start-card') startCard(lastStart);
+    if (action === 'advisor-toggle') {
+      onToggleAdvisor?.();
+      showGuide(); // gambar ulang supaya label tombolnya ikut berubah
+    }
+    if (action === 'level-next') { hideOverlay(); onNextLevel?.(); }
+    if (action === 'level-retry') { hideOverlay(); onRetryLevel?.(); }
+    if (action === 'campaign-restart') { hideOverlay(); onCampaignRestart?.(); }
+    if (action === 'campaign-finish') onCampaignFinish?.();
+    if (action === 'free-start') { hideOverlay(); onFreeStart?.(); }
+    if (action === 'free-again') { hideOverlay(); onFreeAgain?.(); }
+    if (action === 'challenge-open') onChallengeOpen?.();
+    if (action === 'challenge-start') { hideOverlay(); onChallengeStart?.(); }
+    if (action === 'challenge-retry') { hideOverlay(); onChallengeRetry?.(); }
+    if (action === 'challenge-exit') { hideOverlay(); onChallengeExit?.(); }
+    if (action === 'demolish-confirm') { hideOverlay(); onDemolishConfirm?.(); }
+    if (action.startsWith('region:')) { hideOverlay(); onRegionChoose?.(action.slice(7)); }
+    if (action.startsWith('team:')) { hideOverlay(); onTeamChoose?.(action.slice(5)); }
     if (action === 'restart') { hideOverlay(); onRestart(); }
     if (action === 'close') { hideOverlay(); onCloseOverlay?.(); }
     if (action === 'guide') showGuide();
+    if (action === 'materials') {
+      const fromStart = startShown;
+      hideOverlay();
+      onMaterials?.({ fromStart });
+    }
   });
 
   function update(game, meta = {}) {
@@ -63,9 +156,12 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
     sla.textContent = `${Math.round(game.sla)}%`;
     rep.textContent = String(Math.round(game.reputation));
     subs.textContent = String(game.subscribers);
-    day.innerHTML = `${game.day}<span>/${DAYS}</span>`;
+    const rules = rulesFor(game);
+    day.innerHTML = Number.isFinite(rules.days) ? `${game.day}<span>/${rules.days}</span>` : String(game.day);
     clock.textContent = clockLabel(game.clock);
-    if (weatherEl) weatherEl.textContent = meta.weather ?? 'Cerah';
+    if (regionEl) regionEl.textContent = regionOf(game.region).name;
+    updateGoal(game, rules);
+    if (weatherEl) weatherEl.textContent = game.tutorial?.active ? 'Tutorial' : meta.weather ?? 'Cerah';
 
     slaBar.style.width = `${Math.max(0, Math.min(100, game.sla))}%`;
     slaBar.dataset.tone = game.sla < 65 ? 'bad' : game.sla < 82 ? 'warn' : '';
@@ -79,6 +175,68 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
     speedBtn.textContent = `${game.speed}×`;
 
     setTickets(game);
+  }
+
+  /** Bintang di bawah SLA, metrik target level, dan tooltip syaratnya. */
+  function updateGoal(game, rules) {
+    // Tantangan harian: bintang hidup + progres syarat di chip.
+    if (game.mode === 'challenge' && game.challenge) {
+      const p = challengeProgress(game);
+      const stars = challengeStars(game);
+      const signature = `ch|${p?.label}|${stars}`;
+      if (signature === goalSignature) return;
+      goalSignature = signature;
+      const hints = challengeStarLines(game).map((t, i) => `${'★'.repeat(i + 1)} ${t}`);
+      starsEl.hidden = false;
+      starEls.forEach((el, i) => {
+        el.dataset.lit = String(i < stars);
+      });
+      starsEl.dataset.pop = String(stars > lastStars);
+      lastStars = stars;
+      slaBox.title = hints.join('\n');
+      starsEl.setAttribute('aria-label', `${stars} dari 3 bintang. ${hints.join('. ')}`);
+      levelBox.hidden = false;
+      levelLabel.textContent = 'Tantangan';
+      const money = !p || p.target === 0 || p.target >= 100000;
+      goalEl.innerHTML = money ? escapeHtml(rupiahShort(p?.value ?? 0)) : `${p.value}<span>/${p.target}</span>`;
+      levelName.textContent = p?.label ?? '';
+      levelBox.title = `${game.challenge.title}\n${p?.label ?? ''}`;
+      return;
+    }
+    // Mode bebas: tanpa bintang, chip menunjukkan tingkat kesulitan dan jumlah pelanggan.
+    if (game.mode === 'free' && game.level != null) {
+      const signature = `free|${game.subscribers}|${rules.tier}`;
+      if (signature === goalSignature) return;
+      goalSignature = signature;
+      starsEl.hidden = true;
+      slaBox.removeAttribute('title');
+      levelBox.hidden = false;
+      levelLabel.textContent = 'Mode bebas';
+      goalEl.innerHTML = `${game.subscribers}<span> pel.</span>`;
+      levelName.textContent = `Tingkat ${(rules.tier ?? 0) + 1}`;
+      levelBox.title = `${targetLabel(game)} · kesulitan naik tiap 2 hari`;
+      return;
+    }
+    const hasGoal = game.level != null && game.mode === 'campaign' && rules.targetSubs > 0;
+    const stars = hasGoal ? starsFor(game) : 0;
+    const signature = `${hasGoal}|${game.level}|${game.subscribers}|${stars}`;
+    if (signature === goalSignature) return;
+    goalSignature = signature;
+    starsEl.hidden = !hasGoal;
+    levelBox.hidden = !hasGoal;
+    if (!hasGoal) return;
+    starEls.forEach((el, i) => {
+      el.dataset.lit = String(i < stars);
+    });
+    starsEl.dataset.pop = String(stars > lastStars);
+    lastStars = stars;
+    const hints = starHints(game);
+    slaBox.title = hints.join('\n');
+    starsEl.setAttribute('aria-label', `${stars} dari 3 bintang. ${hints.join('. ')}`);
+    levelLabel.textContent = `Level ${rules.id}`;
+    goalEl.innerHTML = `${game.subscribers}<span>/${rules.targetSubs}</span>`;
+    levelName.textContent = rules.name;
+    levelBox.title = targetLabel(game);
   }
 
   function setTickets(game) {
@@ -99,7 +257,7 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
           <span class="ticket-kind">${TYPE_LABEL[ticket.type]}</span>
           <span class="ticket-timer" data-timer>—</span>
           <span class="ticket-title">${escapeHtml(ticket.title)}</span>
-          <span class="ticket-meta">${escapeHtml(ticket.targetId ?? '')} · ${ticket.id}</span>
+          ${ticket.type === 'rtnet' ? rtnetMeta(ticket) : `<span class="ticket-meta">${escapeHtml(ticket.targetId ?? '')} · ${ticket.id}</span>`}
         `;
         queueList.appendChild(card);
         timerNodes.push({ card, element: card.querySelector('[data-timer]'), ticket });
@@ -120,8 +278,51 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
     tools.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.tool === tool)));
   }
 
-  function setHint(text) {
+  // Kartu panduan langkah: potret penasihat + teks. Mengecil jadi potret setelah 30 detik
+  // atau lewat tombol –; klik potret untuk menampilkannya lagi.
+  const hintEl = $('hint');
+  const hintPortrait = $('hint-portrait');
+  const hintChipImg = $('hint-chip-img');
+  let hintTimer = 0;
+  let hintKey = '';
+
+  function minimizeHint(min) {
+    window.clearTimeout(hintTimer);
+    hintEl.dataset.min = String(min);
+    if (!min) hintTimer = window.setTimeout(() => minimizeHint(true), HINT_SHOW_MS);
+  }
+
+  $('hint-min').addEventListener('click', () => minimizeHint(true));
+  $('hint-chip').addEventListener('click', () => minimizeHint(false));
+
+  /**
+   * @param {string} text
+   * @param {{who?: 'antok'|'rina', transient?: boolean}} [opts] `transient` = petunjuk sesaat
+   *   (mis. jumlah rumah di bawah kursor): teks diganti tanpa membuka kartu yang sedang dikecilkan.
+   */
+  function setHint(text, { who = 'antok', transient = false } = {}) {
     hintText.textContent = text;
+    const src = portraitUrl(who, who === 'rina' ? 'serius' : 'senang');
+    hintEl.dataset.who = who;
+    if (hintPortrait.getAttribute('src') !== src) {
+      hintPortrait.setAttribute('src', src);
+      hintPortrait.alt = ADVISORS[who].name;
+      hintChipImg.setAttribute('src', src);
+    }
+    const key = `${who}|${text}`;
+    if (transient || key === hintKey) return;
+    // Langkah baru: kartu terbuka lagi dan hitungan 30 detik mulai dari awal.
+    hintKey = key;
+    minimizeHint(false);
+  }
+
+  /** Indikator lab konfigurasi: 'on' bila backend dan CHR siap. */
+  function setLab(state, detail = '') {
+    const pill = $('m-lab');
+    if (!pill) return;
+    pill.dataset.state = state;
+    pill.querySelector('.lab-text').textContent = LAB_LABEL[state] ?? LAB_LABEL.off;
+    pill.title = detail || (state === 'on' ? 'Backend lab dan CHR siap. Tiket konfigurasi aktif.' : 'Jalankan `npm run lab` dan nyalakan CHR agar tiket konfigurasi muncul.');
   }
 
   function toggleQueue(force) {
@@ -147,9 +348,20 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
     }, 5200);
   }
 
+  let overlayToken = 0;
+
   function showOverlay(html) {
+    overlayToken += 1;
     overlayCard.innerHTML = html;
     overlay.hidden = false;
+  }
+
+  /** Tutup kartu awal setelah klik selesai, bila isi overlay belum diganti kartu lain. */
+  function closeStartCardSoon() {
+    const token = overlayToken;
+    setTimeout(() => {
+      if (token === overlayToken) hideOverlay();
+    }, 100);
   }
 
   function hideOverlay() {
@@ -160,49 +372,323 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
     return !overlay.hidden;
   }
 
-  function startCard() {
+  let lastStart = {};
+  /** true selama shift belum dimulai (kartu awal adalah "rumah" overlay). */
+  let startShown = false;
+
+  /**
+   * Kartu awal. `summary` (dari saveSummary) menampilkan Lanjutkan + Mulai baru;
+   * `tutorialDone` mengganti tombol utama jadi shift tanpa tutorial.
+   */
+  function startCard({ summary = null, tutorialDone = false, progress = null, free = null, challenge = null } = {}) {
+    lastStart = { summary, tutorialDone, progress, free, challenge };
+    startShown = true;
+    // Kampanye sudah tamat dan tidak ada simpanan: mode bebas bisa dimulai lagi dari simpanan awalnya.
+    const freeButton = free?.snapshot
+      ? '<button class="btn btn-ghost" data-action="free-again" type="button">Mode bebas</button>'
+      : '';
+    // Tantangan harian terbuka setelah kampanye tamat.
+    const challengeButton = challenge
+      ? `<button class="btn btn-ghost" data-action="challenge-open" type="button">Tantangan hari ini ${challenge.stars != null ? starHtml(challenge.stars) : ''}</button>`
+      : '';
+    let actions;
+    if (summary) {
+      const saved = summary.savedAt ? new Date(summary.savedAt) : null;
+      const when = saved
+        ? saved.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+        : '';
+      actions = `
+        <div class="save-slot">
+          <span class="save-slot-label">Simpanan terakhir${when ? ` · ${escapeHtml(when)}` : ''}</span>
+          <strong>${summary.tutorial ? 'Tutorial · ' : ''}${summary.mode === 'free' ? 'Mode bebas · ' : summary.level ? `Level ${summary.level} · ` : ''}Hari ${summary.day} · ${clockLabel(summary.clock)} · ${rupiahShort(summary.money)} · ${summary.subscribers} pelanggan</strong>
+        </div>
+        <div class="overlay-actions">
+          <button class="btn btn-primary" data-action="continue" type="button">Lanjutkan</button>
+          <button class="btn btn-ghost" data-action="new" type="button">Mulai baru</button>
+          ${challengeButton}
+          <button class="btn btn-ghost" data-action="guide" type="button">Kontrol</button>
+        </div>`;
+    } else if (tutorialDone) {
+      actions = `
+        <div class="overlay-actions">
+          <button class="btn btn-primary" data-action="start-plain" type="button">Mulai shift</button>
+          ${freeButton}
+          ${challengeButton}
+          <button class="btn btn-ghost" data-action="start-tutorial" type="button">Ulangi tutorial</button>
+          <button class="btn btn-ghost" data-action="guide" type="button">Kontrol</button>
+        </div>`;
+    } else {
+      actions = `
+        <div class="overlay-actions">
+          <button class="btn btn-primary" data-action="start-tutorial" type="button">Mulai shift + tutorial</button>
+          <button class="btn btn-ghost" data-action="start-plain" type="button">Lewati tutorial</button>
+          ${freeButton}
+          ${challengeButton}
+          <button class="btn btn-ghost" data-action="guide" type="button">Kontrol</button>
+        </div>
+        <p class="fine">Tutorial 11 langkah memandu membangun ODC, tiang ODP dan pelanggan pertama, lalu latihan NOC dan SOC. Semua yang dibangun tetap dipakai.</p>`;
+    }
     showOverlay(`
       <p class="eyebrow">Simulator jaringan · Kebayoran Baru</p>
       <h1>Jaringan Warga</h1>
-      <p class="lede">Kamu yang pegang RT/RW net di satu kecamatan. Tujuh hari untuk memasang sambungan warga, menjaga link NOC tetap hidup, dan menahan serangan di SOC.</p>
+      <p class="lede">Kamu yang pegang RT/RW net di satu kecamatan. Jaringan mulai dari nol: hanya data center di pusat. Lima level, dari gang pertama sampai kota penuh: bangun FTTH, jaga link NOC tetap hidup, dan tahan serangan di SOC. Jaringan dan kasmu terbawa ke level berikutnya.</p>
       <ul class="roles">
-        <li><span class="tag tag-rtnet">RT/RW net</span><span>Tarik fiber dari ODP ke rumah warga. Biaya material dipotong dari kas, biaya pasang masuk sebagai pendapatan.</span></li>
+        <li><span class="tag tag-rtnet">Bangun</span><span>Data center → ODC (feeder 96 core, splitter 1:4) → tiang ODP yang kamu geser sendiri (splitter 1:8) → drop 1 core ke rumah.</span></li>
+        <li><span class="tag tag-rtnet">RT/RW net</span><span>Tiket datang setelah ODC pertama aktif. Tutup rumah peminta dengan jangkauan tiang ODP, lalu tarik drop.</span></li>
         <li><span class="tag tag-noc">NOC</span><span>Alarm berbunyi, kamu diagnosa lewat terminal, lalu kirim van teknisi menyusuri jalan.</span></li>
         <li><span class="tag tag-soc">SOC</span><span>Serangan masuk. Pilih mitigasi yang tepat sebelum timer habis, atau SLA-nya yang bayar.</span></li>
       </ul>
-      <div class="overlay-actions">
-        <button class="btn btn-primary" data-action="start" type="button">Mulai shift</button>
-        <button class="btn btn-ghost" data-action="guide" type="button">Kontrol</button>
-      </div>
+      ${levelMapHtml(progress, free)}
+      ${actions}
       <p class="fine">Peta: © OpenStreetMap contributors, ODbL. Data diambil sekali saat build, bukan live.</p>
     `);
   }
 
+  /** Peta level di kartu awal: bintang terbaik tiap level dan mana yang terkunci. */
+  function levelMapHtml(progress, free = null) {
+    if (!progress) return '';
+    const items = levelMap(progress)
+      .map(
+        (l) =>
+          `<li data-state="${l.state}" title="${escapeHtml(`${l.name} · ${l.days} hari · ${l.targetSubs} pelanggan`)}"><b>${l.id}</b><span>${escapeHtml(l.name)}</span><em aria-label="${l.stars} bintang">${starHtml(l.stars)}</em></li>`,
+      )
+      .join('');
+    const best = recordsLine(free?.records);
+    return `<p class="eyebrow">Kampanye · ${progressLine(progress)}</p><ul class="level-map">${items}</ul>${best ? `<p class="fine records">${escapeHtml(best)}</p>` : ''}`;
+  }
+
+  /** Kartu akhir level (menang atau gagal). `extra` = HTML tambahan (mis. komentar tokoh). */
+  function levelCard(outcome, progress, { extra = '' } = {}) {
+    const v = levelResultView(outcome, progress);
+    const primary =
+      v.action === 'next'
+        ? `<button class="btn btn-primary" data-action="level-next" type="button">Lanjut ke Level ${v.level + 1} · ${escapeHtml(v.nextName)}</button>`
+        : v.action === 'finish'
+          ? `<button class="btn btn-primary" data-action="campaign-finish" type="button">Selesaikan kampanye</button>`
+          : `<button class="btn btn-primary" data-action="level-retry" type="button">Ulangi level</button>`;
+    const retry =
+      v.won && v.action === 'next'
+        ? '<button class="btn btn-ghost" data-action="level-retry" type="button">Ulangi level ini</button>'
+        : '';
+    const stars = [1, 2, 3].map((n) => `<i data-lit="${n <= v.stars}">★</i>`).join('');
+    const lines = v.lines.map((l, i) => `<li data-ok="${v.won ? l.ok : false}">${'★'.repeat(i + 1)} ${escapeHtml(l.text)}</li>`).join('');
+    showOverlay(`
+      <div class="level-card">
+        <p class="eyebrow">Level ${v.level} · ${escapeHtml(v.name)}</p>
+        <h1>${escapeHtml(v.title)}</h1>
+        <div class="stars-big" role="img" aria-label="${v.stars} dari 3 bintang">${stars}</div>
+        <p class="lede">${escapeHtml(v.lede)}</p>
+        ${extra}
+        <ul class="star-lines">${lines}</ul>
+        <div class="score-grid">${v.stats.map((s) => `<div><span>${escapeHtml(s.label)}</span><strong>${escapeHtml(s.value)}</strong></div>`).join('')}</div>
+        <div class="overlay-actions">${primary}${retry}</div>
+      </div>
+    `);
+  }
+
+  /** Kalender tujuh hari terakhir: bintang terbaik tiap tanggal (· = belum dicoba). */
+  function calendarHtml(calendar) {
+    const cells = calendar
+      .map(
+        (c) =>
+          `<li data-today="${c.today}" data-played="${c.stars != null}"><span>${escapeHtml(c.label)}</span><em aria-label="${c.stars ?? 0} bintang">${c.stars != null ? starHtml(c.stars) : '·'}</em></li>`,
+      )
+      .join('');
+    return `<ul class="daily-calendar" aria-label="Tujuh hari terakhir">${cells}</ul>`;
+  }
+
+  /** Kartu "Tantangan hari ini": tugas, syarat bintang, kalender, dan komentar tokoh pembukanya. */
+  function challengeCard(challenge, { best = null, calendar = [], extra = '' } = {}) {
+    const lines = challenge.starLines.map((t, i) => `<li data-ok="${best != null && best > i}">${'★'.repeat(i + 1)} ${escapeHtml(t)}</li>`).join('');
+    showOverlay(`
+      <div class="level-card">
+        <p class="eyebrow">Tantangan hari ini${best != null ? ` · terbaik ${starGlyphs(best)}` : ''}</p>
+        <h1>${escapeHtml(challenge.title)}</h1>
+        ${extra}
+        <ul class="star-lines">${lines}</ul>
+        ${calendarHtml(calendar)}
+        <div class="overlay-actions">
+          <button class="btn btn-primary" data-action="challenge-start" type="button">Mulai tantangan</button>
+          <button class="btn btn-ghost" data-action="start-card" type="button">Kembali</button>
+        </div>
+        <p class="fine">Satu hari game di salinan jaringan mode bebasmu. Hasilnya tidak mengubah jaringan aslimu.</p>
+      </div>
+    `);
+  }
+
+  /** Kartu hasil tantangan. `improved` = bintang terbaik tanggal ini bertambah. */
+  function challengeEndCard(outcome, { improved = false, best = null, calendar = [], extra = '' } = {}) {
+    const stars = [1, 2, 3].map((n) => `<i data-lit="${n <= outcome.stars}">★</i>`).join('');
+    const lines = outcome.lines.map((l, i) => `<li data-ok="${l.ok}">${'★'.repeat(i + 1)} ${escapeHtml(l.text)}</li>`).join('');
+    showOverlay(`
+      <div class="level-card">
+        <p class="eyebrow">Tantangan hari ini${improved ? ' · bintang terbaik baru' : ''}</p>
+        <h1>${escapeHtml(outcome.title)}</h1>
+        <div class="stars-big" role="img" aria-label="${outcome.stars} dari 3 bintang">${stars}</div>
+        <p class="lede">${escapeHtml(outcome.passed ? outcome.progress : outcome.reason ?? outcome.progress)}</p>
+        ${extra}
+        <ul class="star-lines">${lines}</ul>
+        ${calendarHtml(calendar)}
+        <div class="overlay-actions">
+          <button class="btn btn-primary" data-action="challenge-retry" type="button">Coba lagi</button>
+          <button class="btn btn-ghost" data-action="challenge-exit" type="button">Kembali ke mode bebas</button>
+        </div>
+        ${best != null ? `<p class="fine">Bintang terbaik tanggal ini: ${starGlyphs(best)}</p>` : ''}
+      </div>
+    `);
+  }
+
+  /** Kartu tamat kampanye: rekap bintang, ucapan kedua tokoh, lalu mode bebas atau ulang kampanye. */
+  function campaignCard(progress, { extra = '', records = null } = {}) {
+    const s = campaignSummary(progress);
+    const rows = s.lines
+      .map((l) => `<li><span>${l.id}. ${escapeHtml(l.name)}</span><em aria-label="${l.stars} bintang">${starHtml(l.stars)}</em></li>`)
+      .join('');
+    const best = recordsLine(records);
+    showOverlay(`
+      <div class="level-card">
+        <p class="eyebrow">Kampanye tamat</p>
+        <h1>Kebayoran Baru terhubung</h1>
+        <div class="stars-total" role="img" aria-label="${s.total} dari ${s.max} bintang"><b>${s.total}</b><span>/${s.max} bintang</span></div>
+        <ul class="camp-lines">${rows}</ul>
+        ${extra}
+        ${best ? `<p class="fine records">${escapeHtml(best)}</p>` : ''}
+        <div class="overlay-actions">
+          <button class="btn btn-primary" data-action="free-start" type="button">Lanjut ke mode bebas</button>
+          <button class="btn btn-ghost" data-action="campaign-restart" type="button">Ulang kampanye dari Level 1</button>
+        </div>
+        <p class="fine">Mode bebas memakai jaringanmu: tanpa batas hari, tiket makin sering dan tenggat makin ketat tiap dua hari.</p>
+      </div>
+    `);
+  }
+
+  /** Kartu "mode bebas berakhir": hasil proses ini dan rekor. */
+  function freeEndCard(run, records, broke, { extra = '' } = {}) {
+    const v = freeEndView(run, records, broke);
+    showOverlay(`
+      <div class="level-card">
+        <p class="eyebrow">Mode bebas${v.newRecord ? ' · rekor baru' : ''}</p>
+        <h1>${escapeHtml(v.title)}</h1>
+        ${v.reason && !extra ? `<p class="lede">${escapeHtml(v.reason)}</p>` : ''}
+        ${extra}
+        <div class="score-grid">${v.stats
+          .map(
+            (s) =>
+              `<div data-record="${s.record}"><span>${escapeHtml(s.label)}</span><strong>${escapeHtml(s.value)}</strong><small>${s.record ? 'rekor baru!' : escapeHtml(s.best)}</small></div>`,
+          )
+          .join('')}</div>
+        <div class="overlay-actions">
+          <button class="btn btn-primary" data-action="free-again" type="button">Mulai lagi mode bebas</button>
+          <button class="btn btn-ghost" data-action="campaign-restart" type="button">Ulang kampanye dari Level 1</button>
+        </div>
+      </div>
+    `);
+  }
+
+  /**
+   * Kartu pilih wilayah data center. `hasNetwork`: ada jaringan tutorial di Pusat Kota yang
+   * dibongkar bila pemain memilih wilayah lain.
+   */
+  function regionCard({ hasNetwork = false } = {}) {
+    const options = REGION_ORDER.map((id) => {
+      const r = REGIONS[id];
+      const note =
+        id === DEFAULT_REGION
+          ? hasNetwork ? 'Jaringan tutorial dipakai · tanpa bonus' : 'Mulai dari nol · tanpa bonus'
+          : `Bonus ${rupiahShort(r.bonus)}${hasNetwork ? ' · jaringan tutorial dibongkar' : ''}`;
+      return `
+        <button class="region-option" data-action="region:${id}" type="button">
+          <strong>${escapeHtml(r.name)}</strong>
+          <span class="region-blurb">${escapeHtml(r.blurb)}</span>
+          <ul>${r.traits.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>
+          <em class="region-note" data-bonus="${r.bonus > 0}">${escapeHtml(note)}</em>
+        </button>`;
+    }).join('');
+    showOverlay(`
+      <p class="eyebrow">Lokasi data center</p>
+      <h1>Di mana data center berdiri?</h1>
+      <p class="lede">Pilihan ini dipakai sepanjang kampanye dan tidak bisa diubah. Tiap wilayah punya tantangan sendiri.</p>
+      <div class="region-grid">${options}</div>
+    `);
+  }
+
+  /** Kartu pilih tim awal (tiga paket kru). Gaji kru awal sudah termasuk biaya operasional. */
+  function teamCard() {
+    const options = PRESET_ORDER.map((key) => {
+      const p = PRESETS[key];
+      const rows = p.members
+        .map((m) => `<li>${escapeHtml(SKILLS[m.skill].label)} <span class="crew-level">${'★'.repeat(m.level)}${'☆'.repeat(3 - m.level)}</span></li>`)
+        .join('');
+      return `
+        <button class="team-option" data-action="team:${key}" type="button">
+          <strong>${escapeHtml(p.label)}</strong>
+          <span class="region-blurb">${escapeHtml(p.blurb)}</span>
+          <ul>${rows}</ul>
+        </button>`;
+    }).join('');
+    showOverlay(`
+      <p class="eyebrow">Kru awal</p>
+      <h1>Pilih tim pertamamu</h1>
+      <p class="lede">Tiga orang ini sudah termasuk biaya operasional. Rekrut spesialis lain nanti dari data center, dengan gaji bulanan.</p>
+      <div class="team-grid">${options}</div>
+    `);
+  }
+
+  function confirmNew() {
+    const s = lastStart.summary;
+    showOverlay(`
+      <p class="eyebrow">Mulai baru</p>
+      <h1>Hapus simpanan?</h1>
+      <p class="lede">Jaringan dan kas dari simpanan${s ? ` (Hari ${s.day}, ${rupiahShort(s.money)}, ${s.subscribers} pelanggan)` : ''} akan dihapus. Ini tidak bisa dibatalkan.</p>
+      <div class="overlay-actions">
+        <button class="btn btn-danger" data-action="new-confirm" type="button">Hapus &amp; mulai baru</button>
+        <button class="btn btn-ghost" data-action="start-card" type="button">Batal</button>
+      </div>
+    `);
+  }
+
   function showGuide() {
+    // Dibuka dari kartu awal: tombolnya kembali ke kartu awal, bukan menutup overlay.
+    const guideBack = startShown;
     showOverlay(`
       <p class="eyebrow">Kontrol</p>
       <h1>Cara main</h1>
       <ul class="roles">
         <li><span class="tag">Kamera</span><span>Drag kiri geser peta, drag kanan putar, scroll zoom. WASD juga menggeser, Q/E memutar.</span></li>
-        <li><span class="tag">Pilih</span><span>Klik ODP, ODC, atau rumah untuk melihat detail. Klik tiket di antrean untuk membuka kasusnya.</span></li>
-        <li><span class="tag">Kabel</span><span>Tekan 2 atau tombol Kabel, klik ODP lalu klik rumah di dalam lingkaran jangkauan.</span></li>
-        <li><span class="tag">Terminal</span><span>Tekan 3. Perintah: alarms, ping, traceroute, dispatch, status, help.</span></li>
+        <li><span class="tag">ODC</span><span>Tekan 2, klik di dekat jalan, drag untuk menggeser, Pasang. Kru membangunnya 14 detik. Setelah berdiri, di panel ODC tarik feeder dari data center (udara pakai tiang tiap ±40 m, atau galian).</span></li>
+        <li><span class="tag">Tiang ODP</span><span>Tekan 3. Lingkar kuning menunjukkan rumah yang terjangkau 90 m. Rencana bisa di-drag sebelum dipasang. Tiang ditegakkan kru 9 detik, lalu tarik distribusi dari ODC terdekat.</span></li>
+        <li><span class="tag">Tiang</span><span>Tekan 4 untuk tiang penyangga sendiri. Kabel udara yang lewat memakainya ulang. Tiang yang belum dipakai bisa di-drag.</span></li>
+        <li><span class="tag">Tarik kabel</span><span>Tekan 5 lalu drag dari data center ke ODC (feeder), atau dari ODC aktif ke tiang ODP (distribusi). Rute menempel bahu jalan; G ganti udara/galian.</span></li>
+        <li><span class="tag">Drop</span><span>Tekan 6, klik rumah dengan balon WiFi teal di area tiket (amber = belum terjangkau tiang ODP, abu-abu = belum mau, bisa dibujuk dengan promo; silang merah = pelanggan offline, wajah kesal lalu marah = gangguan dibiarkan, centang hijau = pelanggan aktif).</span></li>
+        <li><span class="tag">Blueprint</span><span>Tekan B (atau tombol di dock) untuk tampilan kota putih dengan jaringan biru. Menyala sendiri saat alat Tarik kabel atau Drop dipakai.</span></li>
+        <li><span class="tag">Level</span><span>Lima level dengan target pelanggan dan 1–3 bintang (target, SLA 85%, kas). Jaringanmu terbawa ke level berikutnya. Setelah level 5: mode bebas tanpa batas hari dan tantangan harian.</span></li>
+        <li><span class="tag">Terminal</span><span>Tekan 7. Perintah: alarms, ping, traceroute, dispatch, kabel, core, status, help.</span></li>
         <li><span class="tag">Jeda</span><span>Space menjeda, Esc menutup panel, 1–4 memilih mitigasi saat insiden SOC.</span></li>
+        <li><span class="tag">Warga</span><span>Tiket pasang dibuka dengan dialog warga: survei lokasi (tiap rumah punya kemauan dan paketnya sendiri, yang menentukan tagihannya), lalu janji jadwal. Angka 1–4 memilih jawaban. Tiap tutup buku, tunggakan tagihan menunggu keputusanmu.</span></li>
+        <li><span class="tag">Data center</span><span>Klik data center (POP) untuk masuk: dashboard, pelanggan, pemasukan, monitoring, Tim, dan Keuangan. Simulasi dijeda selama kamu di dalam. Kalau ada kejadian penting (badai, serangan, alarm), penasihat membuka dengan dialog dulu.</span></li>
+        <li><span class="tag">Kru</span><span>Tiga kru awal tidak digaji. Rekrut spesialis (Lapangan, Teknisi NOC, Security, Network Engineer) di tab Tim; gajinya dibayar tiap 5 hari game. Kru Lapangan mempercepat bangunan dan kabel. Di tiket NOC, SOC, dan konfigurasi ada tombol Serahkan ke kru. Tanpa kru berskill pekerjaan tetap jalan, hanya lebih lambat.</span></li>
+        <li><span class="tag">Bongkar</span><span>Tombol Bongkar di panel ODC/ODP, atau Delete untuk node dan tiang terpilih. Dana kembali 40%; pelanggan yang putus memotong SLA dan reputasi.</span></li>
+        <li><span class="tag">Peta</span><span>Kartu merek dan peta mini di kanan bawah: tombol –, S, L untuk memperkecil atau memperbesar peta.</span></li>
+        <li><span class="tag">Penasihat</span><span>Pak Antok (teknik) dan Bu Rina (pelanggan dan bisnis) memberi saran saat kamu memeriksa ODC, tiang, atau rumah. <button class="link-btn advisor-toggle" type="button" data-action="advisor-toggle">${isAdvisorOn?.() ? 'Matikan saran' : 'Nyalakan saran'}</button></span></li>
+        <li><span class="tag">Simpan</span><span>Progres tersimpan otomatis di browser ini. Saat dibuka lagi, pilih Lanjutkan.</span></li>
       </ul>
       <div class="overlay-actions">
-        <button class="btn btn-primary" data-action="close" type="button">Lanjut</button>
+        <button class="btn btn-primary" data-action="${guideBack ? 'start-card' : 'close'}" type="button">${guideBack ? 'Kembali' : 'Lanjut'}</button>
+        <button class="btn btn-ghost" data-action="materials" type="button">Materi tutorial</button>
       </div>
     `);
   }
 
   function endCard(game, reason) {
     const won = game.status === 'won';
-    const grade = won ? grade(game) : '—';
+    // Jangan beri nama `grade`: const lokal itu menutupi fungsi grade() dan
+    // memicu ReferenceError (TDZ) tepat saat pemain menang.
+    const letter = won ? grade(game) : '—';
     showOverlay(`
       <p class="eyebrow">${won ? 'Kontrak selesai' : 'Kontrak berhenti'}</p>
       <h1>${won ? 'Tujuh hari, jaringan tetap hidup' : 'Jaringan tumbang'}</h1>
       ${won ? '' : `<p class="lede">${escapeHtml(reason ?? '')}</p>`}
-      <div class="grade" aria-hidden="true">${grade}</div>
+      <div class="grade" aria-hidden="true">${letter}</div>
       <div class="score-grid">
         <div><span>Hari tercapai</span><strong>${Math.min(game.day, DAYS)}/${DAYS}</strong></div>
         <div><span>Kas akhir</span><strong>${rupiahShort(game.money)}</strong></div>
@@ -230,6 +716,7 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
     update,
     setTool,
     setHint,
+    setLab,
     toast,
     toggleQueue,
     closeQueue,
@@ -237,6 +724,14 @@ export function createHud({ onStart, onPause, onSpeed, onToggleQueue, onSelectTi
     hideOverlay,
     isOverlayOpen,
     startCard,
+    regionCard,
+    teamCard,
+    levelCard,
+    campaignCard,
+    freeEndCard,
+    challengeCard,
+    challengeEndCard,
+    reopenStart: () => startCard(lastStart),
     showGuide,
     endCard,
   };

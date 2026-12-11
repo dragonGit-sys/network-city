@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" font-family="Space Grotesk, Segoe UI, sans-serif">
+  <rect width="480" height="360" rx="14" fill="#0a1617"/>
+  <text x="24" y="38" fill="#93aaa7" font-size="13" letter-spacing="2">SPLITTER</text>
+  <text x="24" y="62" fill="#eaf3f1" font-size="19" font-weight="700">1 modul ODC = 4 tiang = 32 rumah</text>
+
+  <!-- feeder masuk -->
+  <path d="M24 196 H92" stroke="#5aa9ff" stroke-width="5" stroke-linecap="round"/>
+  <text x="58" y="184" fill="#5aa9ff" font-size="12" text-anchor="middle">1 core</text>
+
+  <!-- ODC splitter 1:4 -->
+  <rect x="92" y="150" width="70" height="92" rx="8" fill="#2a2416" stroke="#f2a63f" stroke-width="2"/>
+  <text x="127" y="192" fill="#f2a63f" font-size="17" font-weight="700" text-anchor="middle">1:4</text>
+  <text x="127" y="212" fill="#93aaa7" font-size="12" text-anchor="middle">ODC</text>
+
+  <!-- 4 distribusi -->
+  <g stroke="#2fd4c4" stroke-width="3" fill="none">
+    <path d="M162 166 C210 166 220 106 268 106"/>
+    <path d="M162 186 C210 186 220 166 268 166"/>
+    <path d="M162 206 C210 206 220 226 268 226"/>
+    <path d="M162 226 C210 226 220 286 268 286"/>
+  </g>
+
+  <!-- 4 ODP 1:8 -->
+  <g>
+    <rect x="268" y="92" width="52" height="28" rx="5" fill="#0f2a28" stroke="#2fd4c4" stroke-width="1.8"/>
+    <rect x="268" y="152" width="52" height="28" rx="5" fill="#0f2a28" stroke="#2fd4c4" stroke-width="1.8"/>
+    <rect x="268" y="212" width="52" height="28" rx="5" fill="#0f2a28" stroke="#2fd4c4" stroke-width="1.8"/>
+    <rect x="268" y="272" width="52" height="28" rx="5" fill="#0f2a28" stroke="#5a6b6a" stroke-width="1.8" stroke-dasharray="4 3"/>
+  </g>
+  <g fill="#2fd4c4" font-size="13" font-weight="700" text-anchor="middle">
+    <text x="294" y="111">1:8</text><text x="294" y="171">1:8</text><text x="294" y="231">1:8</text>
+  </g>
+  <text x="294" y="291" fill="#6f8583" font-size="12" text-anchor="middle">kosong</text>
+
+  <!-- 8 drop tiap ODP -->
+  <g stroke="#2fd4c4" stroke-width="1.2" opacity=".75">
+    <path d="M320 106 l40 -14 M320 106 l40 -6 M320 106 l40 2 M320 106 l40 10"/>
+    <path d="M320 166 l40 -14 M320 166 l40 -6 M320 166 l40 2 M320 166 l40 10"/>
+    <path d="M320 226 l40 -14 M320 226 l40 -6 M320 226 l40 2 M320 226 l40 10"/>
+  </g>
+  <g fill="#c9dad7" font-size="12.5">
+    <text x="368" y="110">8 rumah</text>
+    <text x="368" y="170">8 rumah</text>
+    <text x="368" y="230">8 rumah</text>
+    <text x="368" y="290" fill="#6f8583">siap dipakai</text>
+  </g>
+
+  <text x="24" y="336" fill="#c9dad7" font-size="13">Tiang ke-5 menambah modul baru (Rp 450 rb) dan 1 port PON.</text>
+</svg>

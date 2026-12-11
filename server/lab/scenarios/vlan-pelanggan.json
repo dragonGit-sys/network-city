@@ -1,0 +1,62 @@
+{
+  "id": "vlan-pelanggan",
+  "title": "VLAN untuk kos-kosan Pak Budi",
+  "difficulty": 1,
+  "deadline": 420,
+  "story": "Pak Budi, pemilik kos 12 kamar di Kebayoran, berlangganan paket bisnis. Semua kamar harus ada di VLAN 20 (jaringan 10.20.0.0/24) dan terpisah dari jaringan lain. Kabel ke kos masuk lewat ether2 di CHR. Buat bridge bernama bridge-pelanggan, jadikan ether2 port akses VLAN 20, aktifkan VLAN filtering, lalu beri gateway 10.20.0.1/24 pada interface vlan20.",
+  "reward": { "money": 450000, "sla": 4 },
+  "penalty": { "money": 150000, "sla": 5 },
+  "baseline": [],
+  "checks": [
+    {
+      "id": "bridge",
+      "label": "Bridge bridge-pelanggan ada dan VLAN filtering aktif",
+      "type": "exists",
+      "command": "/interface bridge print terse",
+      "where": { "name": "bridge-pelanggan", "vlan-filtering": "yes" },
+      "hint": "Cek /interface bridge print: nama dan vlan-filtering."
+    },
+    {
+      "id": "port",
+      "label": "ether2 jadi port bridge-pelanggan dengan pvid 20",
+      "type": "exists",
+      "command": "/interface bridge port print terse",
+      "where": { "interface": "ether2", "bridge": "bridge-pelanggan", "pvid": "20" },
+      "hint": "Cek /interface bridge port print: bridge dan pvid untuk ether2."
+    },
+    {
+      "id": "bridge-vlan",
+      "label": "Tabel VLAN bridge: VLAN 20, ether2 untagged, bridge tagged",
+      "type": "exists",
+      "command": "/interface bridge vlan print terse",
+      "where": {
+        "bridge": "bridge-pelanggan",
+        "vlan-ids": { "has": "20" },
+        "untagged": { "has": "ether2" },
+        "tagged": { "has": "bridge-pelanggan" }
+      },
+      "hint": "Cek /interface bridge vlan print: vlan-ids, tagged, untagged."
+    },
+    {
+      "id": "vlan-if",
+      "label": "Interface vlan20 (vlan-id 20) di atas bridge-pelanggan",
+      "type": "exists",
+      "command": "/interface vlan print terse",
+      "where": { "name": "vlan20", "vlan-id": "20", "interface": "bridge-pelanggan" },
+      "hint": "Cek /interface vlan print: nama, vlan-id, dan interface induk."
+    },
+    {
+      "id": "gateway",
+      "label": "Gateway 10.20.0.1/24 pada vlan20",
+      "type": "exists",
+      "command": "/ip address print terse",
+      "where": { "address": "10.20.0.1/24", "interface": "vlan20", "$enabled": true },
+      "hint": "Cek /ip address print: alamat, prefix, dan interface."
+    }
+  ],
+  "hints": [
+    "Urutannya: bridge dulu, lalu port, lalu tabel VLAN bridge, lalu interface vlan20, terakhir alamat IP.",
+    "Menu yang dipakai: /interface bridge, /interface bridge port, /interface bridge vlan, /interface vlan, /ip address.",
+    "Pada /interface bridge vlan, ether2 harus untagged dan bridge-pelanggan sendiri harus tagged agar vlan20 bisa menerima trafik."
+  ]
+}

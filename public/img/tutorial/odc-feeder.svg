@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" font-family="Space Grotesk, Segoe UI, sans-serif">
+  <rect width="480" height="360" rx="14" fill="#0a1617"/>
+  <text x="24" y="38" fill="#93aaa7" font-size="13" letter-spacing="2">LETAK ODC</text>
+  <text x="24" y="62" fill="#eaf3f1" font-size="19" font-weight="700">Dekat data center, di tepi jalan</text>
+
+  <!-- jalan -->
+  <rect x="0" y="196" width="480" height="34" fill="#1d2a2c"/>
+  <path d="M0 213 H480" stroke="#4b5d5f" stroke-width="2" stroke-dasharray="14 12"/>
+
+  <!-- jarak -->
+  <path d="M84 168 H300" stroke="#d7f03a" stroke-width="1.6"/>
+  <path d="M84 160 v16 M300 160 v16" stroke="#d7f03a" stroke-width="1.6"/>
+  <text x="192" y="154" fill="#d7f03a" font-size="15" font-weight="700" text-anchor="middle">±150–200 m</text>
+
+  <!-- data center -->
+  <rect x="42" y="96" width="84" height="94" rx="6" fill="#17272b" stroke="#eaf3f1" stroke-width="2"/>
+  <text x="84" y="132" fill="#eaf3f1" font-size="14" font-weight="700" text-anchor="middle">Data</text>
+  <text x="84" y="150" fill="#eaf3f1" font-size="14" font-weight="700" text-anchor="middle">center</text>
+  <text x="84" y="172" fill="#2fd4c4" font-size="12" text-anchor="middle">OLT · 16 PON</text>
+
+  <!-- feeder -->
+  <path d="M126 186 C180 192 240 192 286 186" stroke="#5aa9ff" stroke-width="5" fill="none" stroke-linecap="round"/>
+
+  <!-- ODC -->
+  <rect x="286" y="150" width="40" height="42" rx="5" fill="#2a2416" stroke="#f2a63f" stroke-width="2"/>
+  <text x="306" y="176" fill="#f2a63f" font-size="12" font-weight="700" text-anchor="middle">ODC</text>
+
+  <!-- rumah kawasan -->
+  <g fill="#17272b" stroke="#6f8583" stroke-width="1.4">
+    <path d="M350 258 l12 -10 l12 10 v14 h-24z"/>
+    <path d="M384 258 l12 -10 l12 10 v14 h-24z"/>
+    <path d="M418 258 l12 -10 l12 10 v14 h-24z"/>
+    <path d="M350 112 l12 -10 l12 10 v14 h-24z"/>
+    <path d="M384 112 l12 -10 l12 10 v14 h-24z"/>
+    <path d="M418 112 l12 -10 l12 10 v14 h-24z"/>
+  </g>
+  <text x="396" y="296" fill="#93aaa7" font-size="12" text-anchor="middle">kawasan rumah</text>
+
+  <g font-size="13" fill="#c9dad7">
+    <circle cx="34" cy="314" r="5" fill="#5fd393"/>
+    <text x="46" y="318">Feeder pendek = murah dan cepat dibangun</text>
+    <circle cx="34" cy="338" r="5" fill="#f2a63f"/>
+    <text x="46" y="342">Terlalu jauh: feeder mahal · terlalu dekat: distribusi panjang</text>
+  </g>
+</svg>

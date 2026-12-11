@@ -13,24 +13,213 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a1213'/%3E%3Cpath d='M8 20h4v4H8zm6-6h4v10h-4zm6-6h4v16h-4z' fill='%232fd4c4'/%3E%3C/svg%3E"
     />
+    <link rel="preload" as="image" href="img/cover.svg" />
+    <style>
+      /* Loading screen: CSS inline supaya tampil sebelum bundle JS/CSS termuat. */
+      .loading {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        overflow: hidden;
+        background: #070d22;
+        color: #eaf3f1;
+        font-family: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+        transition: opacity 700ms cubic-bezier(0.2, 0.7, 0.3, 1), visibility 0s linear 700ms;
+      }
+      .loading.is-done { opacity: 0; visibility: hidden; pointer-events: none; }
+      .loading-art {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: 50% 50%;
+        transform: scale(1.06);
+        animation: coverDrift 16s ease-out forwards;
+      }
+      @keyframes coverDrift { to { transform: scale(1); } }
+      .loading-shade {
+        position: absolute;
+        inset: 0;
+        background:
+          linear-gradient(180deg, rgba(4, 7, 20, 0.82) 0%, rgba(4, 7, 20, 0.35) 22%, rgba(4, 7, 20, 0) 38%),
+          linear-gradient(0deg, rgba(3, 8, 10, 0.92) 0%, rgba(3, 8, 10, 0.55) 16%, rgba(3, 8, 10, 0) 34%);
+      }
+      .cover-band {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        padding: clamp(18px, 4.2vh, 44px) clamp(18px, 5vw, 72px) 0;
+        display: grid;
+        justify-items: center;
+        text-align: center;
+      }
+      .cover-kicker {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-family: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+        font-size: clamp(10px, 1.1vw, 13px);
+        letter-spacing: 0.24em;
+        text-transform: uppercase;
+        color: #ffd08a;
+      }
+      .cover-kicker::before,
+      .cover-kicker::after { content: ''; width: clamp(16px, 4vw, 56px); height: 1px; background: currentColor; opacity: 0.7; }
+      .cover-title {
+        margin: clamp(6px, 1.2vh, 12px) 0 0;
+        font-size: clamp(40px, 8.4vw, 118px);
+        font-weight: 700;
+        line-height: 0.9;
+        letter-spacing: -0.04em;
+        color: #fff8ec;
+        text-shadow:
+          0 1px 0 #d9c7a8, 0 2px 0 #c8b08c, 0 3px 0 #b39574, 0 4px 0 #9a7c5e, 0 5px 0 #7f644b,
+          0 6px 0 #644e3c, 0 14px 22px rgba(0, 0, 0, 0.6);
+      }
+      .cover-title b {
+        display: inline-block;
+        margin-left: 0.12em;
+        color: #2fd4c4;
+        text-shadow:
+          0 1px 0 #25b3a6, 0 2px 0 #1f998e, 0 3px 0 #1a8077, 0 4px 0 #146861, 0 5px 0 #0f514c,
+          0 6px 0 #0a3b37, 0 0 40px rgba(47, 212, 196, 0.45), 0 14px 22px rgba(0, 0, 0, 0.6);
+      }
+      .cover-sub {
+        margin-top: clamp(10px, 1.6vh, 16px);
+        font-size: clamp(13px, 1.5vw, 18px);
+        font-weight: 500;
+        color: #f4e6ff;
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7);
+      }
+      .cover-badge {
+        position: absolute;
+        top: clamp(14px, 3vh, 34px);
+        right: clamp(14px, 3vw, 48px);
+        width: clamp(92px, 11vw, 142px);
+        aspect-ratio: 1;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        padding: 14px;
+        color: #2a1606;
+        font-size: clamp(11px, 1.15vw, 15px);
+        font-weight: 700;
+        line-height: 1.12;
+        letter-spacing: -0.01em;
+        background: #f2a63f;
+        clip-path: polygon(50% 0%, 61% 11%, 75% 6%, 79% 21%, 94% 25%, 89% 39%, 100% 50%, 89% 61%, 94% 75%, 79% 79%, 75% 94%, 61% 89%, 50% 100%, 39% 89%, 25% 94%, 21% 79%, 6% 75%, 11% 61%, 0% 50%, 11% 39%, 6% 25%, 21% 21%, 25% 6%, 39% 11%);
+        transform: rotate(12deg);
+        filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.5));
+        animation: badgePop 900ms 300ms cubic-bezier(0.3, 1.6, 0.5, 1) both;
+      }
+      .cover-badge small { display: block; font-size: 0.78em; font-weight: 500; margin-top: 3px; }
+      @keyframes badgePop { from { transform: rotate(-20deg) scale(0); } to { transform: rotate(12deg) scale(1); } }
+      .loading-foot {
+        position: absolute;
+        left: 50%;
+        bottom: clamp(18px, 5vh, 48px);
+        transform: translateX(-50%);
+        width: min(560px, calc(100% - 36px));
+        display: grid;
+        gap: 10px;
+      }
+      .loading-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        font-family: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+        font-size: 12.5px;
+        color: #cfe3e0;
+      }
+      .loading-status { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .loading-pct { color: #2fd4c4; font-variant-numeric: tabular-nums; }
+      .loading-bar {
+        position: relative;
+        height: 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.1);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .loading-bar i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 0%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, #1f8f86, #2fd4c4 70%, #bafff7);
+        box-shadow: 0 0 16px rgba(47, 212, 196, 0.7);
+        transition: width 420ms cubic-bezier(0.2, 0.7, 0.3, 1);
+      }
+      .loading-bar i::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+        background-size: 40% 100%;
+        background-repeat: no-repeat;
+        animation: barShine 1.4s linear infinite;
+      }
+      @keyframes barShine { from { background-position: -60% 0; } to { background-position: 160% 0; } }
+      .loading-tip {
+        margin: 2px 0 0;
+        font-size: 13px;
+        line-height: 1.45;
+        color: #a9bfbc;
+        text-align: center;
+        min-height: 2.9em;
+      }
+      .loading-tip b { color: #ffd08a; font-weight: 500; }
+      @media (max-width: 640px) {
+        .loading-art { object-position: 40% 50%; }
+        .cover-title b { display: block; margin-left: 0; }
+        .cover-badge { top: auto; bottom: 150px; right: 14px; width: 96px; padding: 10px; font-size: 11px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .loading-art, .cover-badge, .loading-bar i::after { animation: none; }
+        .loading-art { transform: none; }
+      }
+    </style>
   </head>
   <body>
+    <div
+      id="loading"
+      class="loading"
+      role="progressbar"
+      aria-label="Memuat kota"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow="0"
+    >
+      <img class="loading-art" src="img/cover.svg" alt="" decoding="async" />
+      <div class="loading-shade" aria-hidden="true"></div>
+      <header class="cover-band">
+        <span class="cover-kicker">Simulator RT/RW Net · NOC · SOC</span>
+        <h1 class="cover-title">JARINGAN<b>WARGA</b></h1>
+        <span class="cover-sub">Edisi Kebayoran Baru, Jakarta</span>
+      </header>
+      <div class="cover-badge" aria-hidden="true"><span>Fiber sampai ke rumah!<small>Peta asli OSM</small></span></div>
+      <div class="loading-foot">
+        <div class="loading-row">
+          <p class="loading-status" id="loading-status">Menyalakan server…</p>
+          <span class="loading-pct" id="loading-pct">0%</span>
+        </div>
+        <div class="loading-bar" aria-hidden="true"><i id="loading-fill"></i></div>
+        <p class="loading-tip" id="loading-tip"><b>Tip:</b> tiang ODP menjangkau rumah dalam radius 90 m. Pasang di tengah gang yang padat.</p>
+      </div>
+    </div>
+
     <div id="app">
       <canvas
         id="viewport"
         aria-label="Peta kota 3D Kebayoran Baru. Klik ODP lalu klik rumah warga untuk menarik kabel fiber."
       ></canvas>
       <div id="label-layer" class="label-layer" aria-hidden="true"></div>
+      <div id="drag-tip" class="drag-tip" role="status" hidden></div>
 
       <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <div class="brand-text">
-            <strong>Jaringan Warga</strong>
-            <span class="brand-sub">NOC · SOC · Kebayoran Baru</span>
-          </div>
-        </div>
-
         <div class="metrics" role="group" aria-label="Status perusahaan">
           <div class="metric">
             <span class="metric-label">Kas</span>
@@ -40,6 +229,9 @@
             <span class="metric-label">SLA</span>
             <strong class="metric-value" id="m-sla">100%</strong>
             <span class="meter" aria-hidden="true"><i id="m-sla-bar"></i></span>
+            <span class="stars" id="m-stars" role="img" aria-label="Bintang level" hidden>
+              <i data-star="1">★</i><i data-star="2">★</i><i data-star="3">★</i>
+            </span>
           </div>
           <div class="metric">
             <span class="metric-label">Reputasi</span>
@@ -49,25 +241,115 @@
             <span class="metric-label">Pelanggan</span>
             <strong class="metric-value" id="m-subs">0</strong>
           </div>
+          <div class="metric metric-level" id="m-level-box" hidden>
+            <span class="metric-label" id="m-level-label">Level 1</span>
+            <strong class="metric-value" id="m-goal">0<span>/8</span></strong>
+            <span class="metric-note" id="m-level-name">Gang Pertama</span>
+          </div>
           <div class="metric metric-time">
             <span class="metric-label">Hari</span>
             <strong class="metric-value" id="m-day">1<span>/7</span></strong>
-            <span class="metric-note" id="m-clock">08:00</span>
             <span class="metric-note" id="m-weather">Cerah</span>
           </div>
         </div>
 
         <div class="controls">
+          <span class="lab-pill" id="m-lab" data-state="off" role="status" title="Jalankan `npm run lab` dan nyalakan CHR agar tiket konfigurasi muncul.">
+            <i class="lab-dot" aria-hidden="true"></i><span class="lab-text">Lab mati</span>
+          </span>
           <button class="icon-btn queue-btn" id="btn-tickets" type="button" aria-label="Buka antrean tiket">
             Tiket <span class="badge" id="m-ticket-count">0</span>
           </button>
-          <button class="icon-btn" id="btn-pause" type="button" aria-label="Jeda simulasi" aria-pressed="false">
-            <span class="btn-glyph" id="pause-glyph">❚❚</span>
-          </button>
-          <button class="icon-btn" id="btn-speed" type="button" aria-label="Ubah kecepatan simulasi">1×</button>
           <button class="icon-btn" id="btn-help" type="button" aria-label="Buka panduan">?</button>
         </div>
       </header>
+
+      <div class="navkit" aria-label="Skala dan arah">
+        <div class="scale" aria-hidden="true">
+          <span class="scale-label">Skala</span>
+          <span class="scale-bar" id="scale-bar"></span>
+          <span class="scale-value" id="scale-value">100 m</span>
+        </div>
+        <button class="compass" id="compass" type="button" aria-label="Putar kamera menghadap utara" title="Hadap utara">
+          <span class="compass-needle" id="compass-needle" aria-hidden="true"></span>
+          <span class="compass-n" aria-hidden="true">U</span>
+        </button>
+      </div>
+
+      <section class="dock" id="dock" aria-label="Waktu, cuaca dan tampilan">
+        <div class="dock-row dock-time">
+          <div class="dock-clock">
+            <strong id="m-clock">08:00</strong>
+            <span id="dock-phase">Pagi</span>
+          </div>
+          <label class="dock-slider">
+            <span class="sr-only">Pratinjau jam langit</span>
+            <input type="range" id="dock-hour" min="0" max="24" step="0.05" value="8" aria-describedby="dock-phase" />
+          </label>
+          <button class="dock-btn round" id="btn-pause" type="button" aria-label="Jeda simulasi" aria-pressed="false">
+            <span class="btn-glyph" id="pause-glyph">❚❚</span>
+          </button>
+          <button class="dock-btn" id="btn-speed" type="button" aria-label="Ubah kecepatan simulasi">1×</button>
+          <button class="dock-btn live" id="btn-live" type="button" aria-pressed="true" title="Langit mengikuti jam shift">Live</button>
+          <button class="dock-btn fold" id="dock-fold" type="button" aria-expanded="true" aria-controls="dock-more" aria-label="Lipat panel tampilan">
+            <span aria-hidden="true">⌄</span>
+          </button>
+        </div>
+        <div class="dock-more" id="dock-more">
+          <div class="dock-row seg" role="group" aria-label="Cuaca">
+            <button class="seg-btn" type="button" data-weather="auto" aria-pressed="true"><span aria-hidden="true">◐</span> Auto</button>
+            <button class="seg-btn" type="button" data-weather="cerah" aria-pressed="false"><span aria-hidden="true">☀</span> Cerah</button>
+            <button class="seg-btn" type="button" data-weather="hujan" aria-pressed="false"><span aria-hidden="true">☂</span> Hujan</button>
+            <button class="seg-btn" type="button" data-weather="badai" aria-pressed="false"><span aria-hidden="true">ϟ</span> Badai</button>
+          </div>
+          <p class="dock-note" id="dock-weather-note">Cuaca normal.</p>
+          <div class="dock-row seg two" role="group" aria-label="Kamera">
+            <button class="seg-btn" type="button" data-cam="persp" aria-pressed="true">Perspektif</button>
+            <button class="seg-btn" type="button" data-cam="ortho" aria-pressed="false">Ortho</button>
+          </div>
+          <div class="dock-row seg two" role="group" aria-label="Kualitas render">
+            <button class="seg-btn" type="button" data-style="realism" aria-pressed="true">✦ Realism</button>
+            <button class="seg-btn" type="button" data-style="low" aria-pressed="false">Rendah <kbd>C</kbd></button>
+          </div>
+          <div class="dock-row seg one" role="group" aria-label="Tampilan jaringan">
+            <button class="seg-btn" type="button" data-blueprint="lock" aria-pressed="false" title="Kota putih dengan jaringan biru. Menyala otomatis saat alat Tarik kabel atau Drop dipakai."><span aria-hidden="true">▦</span> Blueprint <kbd>B</kbd></button>
+          </div>
+          <div class="dock-row seg three" role="group" aria-label="Suara">
+            <button class="seg-btn" type="button" data-sound="all" aria-pressed="true"><span aria-hidden="true">♪</span> Semua</button>
+            <button class="seg-btn" type="button" data-sound="sfx" aria-pressed="false">Efek</button>
+            <button class="seg-btn" type="button" data-sound="off" aria-pressed="false">Senyap <kbd>M</kbd></button>
+          </div>
+        </div>
+      </section>
+
+      <div class="map-dock" id="map-dock">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div class="brand-text">
+            <strong class="brand-word">JARINGAN<b>WARGA</b></strong>
+            <span class="brand-loc">
+              <em>Kawasan</em> <span class="loc-area">Kebayoran Baru</span><span class="loc-sep" aria-hidden="true">›</span><span id="loc-street" class="loc-street">—</span>
+            </span>
+            <span class="brand-loc">
+              <em>Kursor</em> <span id="loc-cursor" class="loc-cursor">-6.23960°, 106.79930°</span>
+            </span>
+            <span class="brand-loc">
+              <em>Data center</em> <span id="loc-region" class="loc-area">Pusat Kota</span>
+            </span>
+          </div>
+        </div>
+        <nav class="minimap" id="minimap" aria-label="Peta navigasi">
+          <canvas id="minimap-canvas" width="180" height="180" aria-label="Minimap Kebayoran Baru. Klik untuk memindah kamera."></canvas>
+          <div class="minimap-foot">
+            <span>Navigasi · U ↑</span>
+            <span class="minimap-sizes" role="group" aria-label="Ukuran peta">
+              <button type="button" data-map-size="min" aria-label="Kecilkan peta ke minimal" title="Minimal">–</button>
+              <button type="button" data-map-size="small" aria-label="Peta ukuran kecil" title="Kecil">S</button>
+              <button type="button" data-map-size="large" aria-label="Peta ukuran besar" title="Besar">L</button>
+            </span>
+          </div>
+        </nav>
+      </div>
 
       <aside class="queue" id="queue" aria-label="Antrean tiket">
         <div class="queue-head">
@@ -85,18 +367,45 @@
           <span class="tool-icon" aria-hidden="true">◎</span>
           <span class="tool-text"><b>Periksa</b><i>1</i></span>
         </button>
-        <button class="tool" data-tool="cable" type="button" aria-pressed="false">
+        <button class="tool" data-tool="odc" type="button" aria-pressed="false" title="Pasang ODC (kabinet splitter 1:4)">
+          <span class="tool-icon" aria-hidden="true">▣</span>
+          <span class="tool-text"><b>ODC</b><i>2</i></span>
+        </button>
+        <button class="tool" data-tool="odp" type="button" aria-pressed="false" title="Pasang tiang ODP (splitter 1:8)">
+          <span class="tool-icon" aria-hidden="true">⊤</span>
+          <span class="tool-text"><b>Tiang ODP</b><i>3</i></span>
+        </button>
+        <button class="tool" data-tool="pole" type="button" aria-pressed="false" title="Pasang tiang penyangga kabel udara">
+          <span class="tool-icon" aria-hidden="true">ǀ</span>
+          <span class="tool-text"><b>Tiang</b><i>4</i></span>
+        </button>
+        <button class="tool" data-tool="fiber" type="button" aria-pressed="false" title="Tarik kabel feeder/distribusi: drag dari sumber ke tujuan (G ganti udara/galian)">
+          <span class="tool-icon" aria-hidden="true">≋</span>
+          <span class="tool-text"><b>Tarik kabel</b><i>5</i></span>
+        </button>
+        <button class="tool" data-tool="cable" type="button" aria-pressed="false" title="Tarik kabel drop ke rumah">
           <span class="tool-icon" aria-hidden="true">⌁</span>
-          <span class="tool-text"><b>Kabel</b><i>2</i></span>
+          <span class="tool-text"><b>Drop</b><i>6</i></span>
         </button>
         <button class="tool" data-tool="terminal" type="button" aria-pressed="false">
           <span class="tool-icon" aria-hidden="true">▮</span>
-          <span class="tool-text"><b>Terminal</b><i>3</i></span>
+          <span class="tool-text"><b>Terminal</b><i>7</i></span>
         </button>
       </div>
 
-      <div class="hint" id="hint">
-        <span id="hint-text">Klik ODP lalu klik rumah warga · WASD geser · Q/E putar · scroll zoom · Space jeda</span>
+      <!-- Saran penasihat (di atas) dan panduan langkah (di bawah); keduanya bisa dikecilkan jadi potret. -->
+      <div class="guide-stack" id="guide-stack">
+        <div class="hint" id="hint" data-who="antok" data-min="false">
+          <div class="hint-card" id="hint-card">
+            <img class="hint-portrait" id="hint-portrait" src="img/advisor/antok-senang.svg" alt="Pak Antok" width="44" height="51" />
+            <span id="hint-text">Bangun ODC dari data center · WASD geser · Q/E putar · scroll zoom · Space jeda</span>
+            <button class="hint-min" id="hint-min" type="button" aria-label="Kecilkan panduan" title="Kecilkan">–</button>
+          </div>
+          <button class="hint-chip" id="hint-chip" type="button" aria-label="Tampilkan panduan" title="Tampilkan panduan">
+            <img id="hint-chip-img" src="img/advisor/antok-senang.svg" alt="" width="44" height="51" />
+            <span class="hint-chip-badge" aria-hidden="true">?</span>
+          </button>
+        </div>
       </div>
 
       <div class="toasts" id="toasts" aria-live="polite"></div>

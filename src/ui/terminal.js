@@ -14,8 +14,10 @@ export function createTerminal({ onSubmit, prompt = 'noc@jw:~$' } = {}) {
   const log = el.querySelector('.term-log');
   const form = el.querySelector('.term-form');
   const input = el.querySelector('.term-input');
+  const promptEl = el.querySelector('.term-prompt');
   const history = [];
   let historyIndex = -1;
+  let busy = false;
 
   function print(text, tone = '') {
     const line = document.createElement('span');
@@ -33,16 +35,34 @@ export function createTerminal({ onSubmit, prompt = 'noc@jw:~$' } = {}) {
     }
   }
 
-  form.addEventListener('submit', (event) => {
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (busy) return;
     const value = input.value.trim();
     if (!value) return;
-    print(`${prompt} ${value}`, 'cmd');
+    print(`${promptEl.textContent} ${value}`, 'cmd');
     history.push(value);
     historyIndex = history.length;
     input.value = '';
-    const result = onSubmit?.(value);
-    printLines(result);
+    // onSubmit boleh sinkron (array baris) atau async (Promise), mis. perintah lab.
+    try {
+      const pending = onSubmit?.(value);
+      if (pending && typeof pending.then === 'function') {
+        busy = true;
+        input.disabled = true;
+        el.dataset.busy = 'true';
+      }
+      printLines(await pending);
+    } catch (err) {
+      print(String(err?.message ?? err), 'bad');
+    } finally {
+      if (busy) {
+        busy = false;
+        input.disabled = false;
+        delete el.dataset.busy;
+        input.focus({ preventScroll: true });
+      }
+    }
   });
 
   input.addEventListener('keydown', (event) => {
@@ -76,7 +96,7 @@ export function createTerminal({ onSubmit, prompt = 'noc@jw:~$' } = {}) {
       input.focus({ preventScroll: true });
     },
     setPrompt(next) {
-      el.querySelector('.term-prompt').textContent = next;
+      promptEl.textContent = next;
     },
   };
 }

@@ -1,17 +1,31 @@
 import * as THREE from 'three';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { clamp } from '../util/format.js';
+import { samplePalette, sunDirection } from './palette.js';
+import { QUALITY_SETTINGS, nextQuality, isSoftwareGpu } from './quality.js';
+import { orthoHalfHeight, effectiveHour } from './view-math.js';
+import { createPost } from './post.js';
+import { WEATHER_NAME, wetness } from '../state/weather.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const MIN_DIST = 55;
 const MAX_DIST = 1500;
+export const FOV = 42;
+/** Kamera ortho ditaruh jauh supaya gedung tinggi di dekat fokus tidak terpotong near plane. */
+const ORTHO_BACKOFF = 1800;
+const TAU = Math.PI * 2;
 
 /** Kontrol kamera ala city-builder: drag kiri geser, drag kanan putar, scroll zoom. */
 export class CameraRig {
-  constructor(camera, canvas, { onPick, onHover } = {}) {
+  constructor(camera, canvas, { onPick, onHover, onDragStart, onDrag, onDragEnd } = {}) {
     this.camera = camera;
     this.canvas = canvas;
     this.onPick = onPick;
     this.onHover = onHover;
+    // Drag objek (rencana ODC/tiang): onDragStart mengembalikan true untuk mengambil alih.
+    this.onDragStart = onDragStart;
+    this.onDrag = onDrag;
+    this.onDragEnd = onDragEnd;
 
     this.goal = { target: new THREE.Vector3(0, 0, 0), dist: 900, az: -2.35, el: 0.9 };
     this.cur = {
@@ -34,6 +48,12 @@ export class CameraRig {
     this.update(0.016);
   }
 
+  /** Ganti kamera yang dikendalikan (perspektif ↔ ortho) tanpa memindah sudut pandang. */
+  setCamera(camera) {
+    this.camera = camera;
+    this.update(0);
+  }
+
   _bind() {
     const c = this.canvas;
     c.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -44,6 +64,7 @@ export class CameraRig {
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.pointers.size === 1) {
         this.dragMode = e.button === 0 ? 'pan' : 'orbit';
+        if (e.button === 0 && this.onDragStart?.(e.clientX, e.clientY)) this.dragMode = 'node';
         this.moved = 0;
         this.downAt = performance.now();
         this.downPoint = { x: e.clientX, y: e.clientY };
@@ -57,16 +78,21 @@ export class CameraRig {
     });
 
     c.addEventListener('pointermove', (e) => {
-      if (!this.enabled) return;
       const prev = this.pointers.get(e.pointerId);
       if (!prev) {
         this.onHover?.(e.clientX, e.clientY);
         return;
       }
+      if (!this.enabled) return;
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.moved += Math.abs(dx) + Math.abs(dy);
+
+      if (this.dragMode === 'node') {
+        if (this.moved >= 4) this.onDrag?.(e.clientX, e.clientY);
+        return;
+      }
 
       if (this.dragMode === 'pinch' && this.pointers.size === 2) {
         const spread = this._pointerSpread();
@@ -90,6 +116,7 @@ export class CameraRig {
         this.moved < 7 &&
         performance.now() - this.downAt < 600 &&
         e.button === 0;
+      if (this.dragMode === 'node' && this.pointers.size === 1) this.onDragEnd?.(e.clientX, e.clientY, wasTap);
       this.pointers.delete(e.pointerId);
       if (this.pointers.size === 0) {
         this.dragMode = null;
@@ -146,9 +173,14 @@ export class CameraRig {
     this.goal.el = clamp(this.goal.el + dy * 0.004, 0.34, 1.42);
   }
 
+  /** Arah hadap kamera dalam radian searah jarum jam dari utara. */
+  get heading() {
+    return -this.cur.az;
+  }
+
   panPixels(dx, dy) {
     const h = this.canvas.clientHeight || 800;
-    const scale = (this.cur.dist * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / h;
+    const scale = (orthoHalfHeight(this.cur.dist, FOV) * 2) / h;
     const forward = this._forward();
     const right = new THREE.Vector3().crossVectors(forward, UP).normalize();
     this.goal.target.addScaledVector(right, -dx * scale);
@@ -157,9 +189,8 @@ export class CameraRig {
   }
 
   _forward() {
-    const f = new THREE.Vector3().subVectors(this.goal.target, this.camera.position);
-    f.y = 0;
-    if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
+    // Dari sudut azimuth, bukan posisi kamera: kamera ortho berada jauh di belakang.
+    const f = new THREE.Vector3(-Math.sin(this.cur.az), 0, -Math.cos(this.cur.az));
     return f.normalize();
   }
 
@@ -185,6 +216,11 @@ export class CameraRig {
     this.goal.el = 0.9;
   }
 
+  /** Putar balik ke arah utara lewat jalur terpendek. */
+  faceNorth() {
+    this.goal.az = Math.round(this.cur.az / TAU) * TAU;
+  }
+
   intro() {
     this.cur.target.set(this.goal.target.x + 120, 0, this.goal.target.z + 220);
     this.cur.dist = 1500;
@@ -194,7 +230,7 @@ export class CameraRig {
 
   flyTo(x, z, dist = 220) {
     this.goal.target.set(x, 0, z);
-    this.goal.dist = clamp(dist, MIN_DIST, MAX_DIST);
+    if (dist != null) this.goal.dist = clamp(dist, MIN_DIST, MAX_DIST);
     this._clampTarget();
   }
 
@@ -224,214 +260,223 @@ export class CameraRig {
     this.cur.az += (this.goal.az - this.cur.az) * k;
     this.cur.el += (this.goal.el - this.cur.el) * k;
 
+    const cam = this.camera;
+    const ortho = Boolean(cam.isOrthographicCamera);
+    const reach = ortho ? Math.max(this.cur.dist, ORTHO_BACKOFF) : this.cur.dist;
     const ce = Math.cos(this.cur.el);
-    this.camera.position.set(
-      this.cur.target.x + Math.sin(this.cur.az) * ce * this.cur.dist,
-      this.cur.target.y + Math.sin(this.cur.el) * this.cur.dist,
-      this.cur.target.z + Math.cos(this.cur.az) * ce * this.cur.dist,
+    cam.position.set(
+      this.cur.target.x + Math.sin(this.cur.az) * ce * reach,
+      this.cur.target.y + Math.sin(this.cur.el) * reach,
+      this.cur.target.z + Math.cos(this.cur.az) * ce * reach,
     );
-    this.camera.lookAt(this.cur.target);
+    cam.lookAt(this.cur.target);
+    if (ortho) {
+      const half = orthoHalfHeight(this.cur.dist, FOV);
+      const aspect = (this.canvas.clientWidth || 1) / Math.max(1, this.canvas.clientHeight || 1);
+      cam.top = half;
+      cam.bottom = -half;
+      cam.right = half * aspect;
+      cam.left = -half * aspect;
+      cam.updateProjectionMatrix();
+    }
   }
 }
 
+/** Rumput prosedural: dua tona hijau, bercak tanah, dan helai halus. */
 function makeGroundTexture() {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#4a5849';
+  ctx.fillStyle = '#6e9446';
   ctx.fillRect(0, 0, size, size);
-  const rng = Math.random;
-  for (let i = 0; i < 5200; i += 1) {
-    const shade = 58 + Math.floor(rng() * 34);
-    ctx.fillStyle = `rgba(${shade + 12}, ${shade + 18}, ${shade + 8}, ${0.16 + rng() * 0.22})`;
-    const r = 0.6 + rng() * 2.4;
-    ctx.beginPath();
-    ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  let seed = 7;
+  const rng = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const blot = (count, rMin, rMax, colors, alpha) => {
+    for (let i = 0; i < count; i += 1) {
+      ctx.fillStyle = colors[Math.floor(rng() * colors.length)];
+      ctx.globalAlpha = alpha * (0.5 + rng() * 0.5);
+      const r = rMin + rng() * (rMax - rMin);
+      const x = rng() * size;
+      const y = rng() * size;
+      // Gambar juga salinan di tepi supaya tekstur bisa diulang tanpa sambungan.
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          ctx.beginPath();
+          ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  };
+  blot(70, 30, 90, ['#7da24f', '#5f8a3c', '#749a48'], 0.35);
+  blot(40, 8, 26, ['#8c8a5c', '#7d7a50'], 0.22);
+  blot(3800, 0.6, 2.2, ['#89b25a', '#5a8236', '#97b864', '#4f7530'], 0.4);
+  ctx.globalAlpha = 1;
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(180, 180);
+  texture.repeat.set(120, 120);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   return texture;
 }
 
-export function createViewport(canvas) {
+/** Sky addon dengan dua uniform tambahan: gain (kecerahan) dan grey (mendung). */
+function makeSky() {
+  const sky = new Sky();
+  const mat = sky.material;
+  mat.uniforms.skyGain = { value: 0.55 };
+  mat.uniforms.skyGrey = { value: 0 };
+  mat.fragmentShader = mat.fragmentShader
+    .replace('uniform float time;', 'uniform float time;\nuniform float skyGain;\nuniform float skyGrey;')
+    .replace(
+      'gl_FragColor = vec4( texColor, 1.0 );',
+      'texColor = mix( texColor, vec3( dot( texColor, vec3( 0.3, 0.55, 0.15 ) ) ) * vec3( 0.92, 0.96, 1.0 ), skyGrey );\n\t\t\tgl_FragColor = vec4( texColor * skyGain, 1.0 );',
+    );
+  mat.uniforms.turbidity.value = 4.5;
+  mat.uniforms.rayleigh.value = 1.6;
+  mat.uniforms.mieCoefficient.value = 0.004;
+  mat.uniforms.mieDirectionalG.value = 0.82;
+  mat.uniforms.cloudCoverage.value = 0.3;
+  mat.uniforms.cloudDensity.value = 0.45;
+  mat.uniforms.cloudScale.value = 0.00025;
+  mat.uniforms.cloudElevation.value = 0.55;
+  return sky;
+}
+
+export function createViewport(canvas, { quality: forcedQuality = null } = {}) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    alpha: true,
     powerPreference: 'high-performance',
   });
-  renderer.setClearAlpha(0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.toneMappingExposure = 1;
+  // Bidang potong per material: badan ODC/ODP yang sedang dibangun "naik" dari tanah.
+  renderer.localClippingEnabled = true;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   // Bayangan hanya digambar ulang saat kamera bergeser jauh atau tiap 8 frame:
-  // peta bayangan 2048px untuk 6.000 gedung terlalu mahal untuk setiap frame.
+  // peta bayangan untuk 6.000 gedung + belasan ribu pohon terlalu mahal per frame.
   renderer.shadowMap.autoUpdate = false;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x14292b, 0.00052);
+  scene.fog = new THREE.FogExp2(0xc9dbe6, 0.00022);
+  scene.background = new THREE.Color(0xc9dbe6);
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 1, 7000);
+  const perspCamera = new THREE.PerspectiveCamera(FOV, 1, 1, 7000);
+  const orthoCamera = new THREE.OrthographicCamera(-100, 100, 100, -100, 1, 7000);
+  let camera = perspCamera;
+  let cameraMode = 'persp';
 
-  const hemi = new THREE.HemisphereLight(0xc2e6de, 0x2d3226, 1.6);
+  const hemi = new THREE.HemisphereLight(0xd2e6f6, 0x56603e, 1.0);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xffe2b8, 2.9);
+  const sun = new THREE.DirectionalLight(0xfff6e8, 3.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.near = 10;
-  sun.shadow.camera.far = 1800;
-  sun.shadow.camera.left = -620;
-  sun.shadow.camera.right = 620;
-  sun.shadow.camera.top = 620;
-  sun.shadow.camera.bottom = -620;
-  sun.shadow.bias = -0.0009;
-  sun.shadow.normalBias = 1.2;
+  sun.shadow.camera.far = 2200;
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.9;
+  sun.shadow.radius = 3;
   scene.add(sun);
   scene.add(sun.target);
+  let shadowExtent = 620;
+  const setShadowExtent = (extent) => {
+    shadowExtent = extent;
+    const cam = sun.shadow.camera;
+    cam.left = -extent;
+    cam.right = extent;
+    cam.top = extent;
+    cam.bottom = -extent;
+    cam.updateProjectionMatrix();
+  };
+  setShadowExtent(620);
 
-  const rim = new THREE.DirectionalLight(0x2fd4c4, 0.55);
-  rim.position.set(-420, 220, -360);
-  scene.add(rim);
-
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(9000, 9000),
-    new THREE.MeshLambertMaterial({ map: makeGroundTexture(), color: 0xd8e2cf }),
-  );
+  const groundMaterial = new THREE.MeshStandardMaterial({ map: makeGroundTexture(), roughness: 1, metalness: 0 });
+  // Variasi makro (ratusan meter) supaya pengulangan tekstur rumput tidak kelihatan.
+  groundMaterial.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vGroundXZ;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec2 vGroundXZ;
+float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float gNoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), u.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+{
+  float macro = gNoise(vGroundXZ / 240.0) * 0.6 + gNoise(vGroundXZ / 70.0) * 0.4;
+  diffuseColor.rgb *= mix(0.82, 1.12, macro);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.0, 0.82), smoothstep(0.62, 0.9, gNoise(vGroundXZ / 160.0 + 17.0)));
+}`,
+      );
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), groundMaterial);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.4;
   ground.receiveShadow = true;
   scene.add(ground);
 
-  const sunOffset = new THREE.Vector3(-360, 620, -300);
+  // ---- Langit, environment, bulan, bintang, hujan dan kilat ----
+  const sky = makeSky();
+  sky.scale.setScalar(6000);
+  scene.add(sky);
 
-  // ---- Langit, matahari, bulan, awan dan cuaca ----
-  scene.background = new THREE.Color(0x0d1b24);
+  // Langit kedua (tanpa cakram matahari) khusus untuk peta pantulan PMREM.
+  const envScene = new THREE.Scene();
+  const envSky = makeSky();
+  envSky.scale.setScalar(60);
+  envSky.material.uniforms.showSunDisc.value = 0;
+  envScene.add(envSky);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  let envTarget = null;
+  let envBakedHour = -99;
+  let envBakedWeather = '';
+  let envBakeAt = 0;
 
-  const env = { hour: 8, weather: 'cerah', nextWeather: 70, seed: 424242 };
+  const env = { hour: 8, weather: 'cerah', preview: null, gameMinutes: 8 * 60 };
+  let rngSeed = 424242;
   const rand = () => {
-    env.seed = (env.seed * 1664525 + 1013904223) % 4294967296;
-    return env.seed / 4294967296;
+    rngSeed = (Math.imul(rngSeed, 1664525) + 1013904223) >>> 0;
+    return rngSeed / 4294967296;
   };
 
-  const PALETTE = [
-    { h: 0, top: 0x070f18, fog: 0x0a141c, sun: 0x93a9cc, sky: 0x1b2a3d, ground: 0x090e14, sunI: 0.18, hemiI: 0.42, exp: 0.96, fogD: 0.00082, cloud: 0x2c3648 },
-    { h: 5, top: 0x0a1420, fog: 0x0d1822, sun: 0x93a9cc, sky: 0x1e2c3e, ground: 0x0b1016, sunI: 0.18, hemiI: 0.45, exp: 0.96, fogD: 0.0008, cloud: 0x2f3a4c },
-    { h: 6.3, top: 0x5a4a63, fog: 0x6b5a62, sun: 0xffa26a, sky: 0x8d6c72, ground: 0x201b18, sunI: 0.9, hemiI: 0.85, exp: 1.05, fogD: 0.00072, cloud: 0xd08a72 },
-    { h: 8, top: 0x7fb7c8, fog: 0x86a4a4, sun: 0xffd9a8, sky: 0xbfe0e0, ground: 0x2f3427, sunI: 2.2, hemiI: 1.45, exp: 1.14, fogD: 0.0006, cloud: 0xf2e6d8 },
-    { h: 12, top: 0x74b6d4, fog: 0x9db9b6, sun: 0xfff4dd, sky: 0xd6eef0, ground: 0x39402d, sunI: 2.9, hemiI: 1.65, exp: 1.18, fogD: 0.0005, cloud: 0xffffff },
-    { h: 16, top: 0x82b3c9, fog: 0x9fb2a8, sun: 0xffe0b0, sky: 0xcfe4e2, ground: 0x363a2a, sunI: 2.4, hemiI: 1.5, exp: 1.16, fogD: 0.00052, cloud: 0xf6e6d2 },
-    { h: 18.3, top: 0x8a5b52, fog: 0x9a6a5a, sun: 0xff9b5c, sky: 0xd89a74, ground: 0x241a14, sunI: 1.05, hemiI: 0.9, exp: 1.07, fogD: 0.0007, cloud: 0xe0966e },
-    { h: 19.6, top: 0x2a2438, fog: 0x2a2a34, sun: 0x9f8bb0, sky: 0x3a3448, ground: 0x14121a, sunI: 0.32, hemiI: 0.58, exp: 1.0, fogD: 0.00078, cloud: 0x4a4458 },
-    { h: 21, top: 0x080f18, fog: 0x0b141d, sun: 0x93a9cc, sky: 0x1b2a3d, ground: 0x090e14, sunI: 0.18, hemiI: 0.42, exp: 0.96, fogD: 0.00082, cloud: 0x2c3648 },
-    { h: 24, top: 0x070f18, fog: 0x0a141c, sun: 0x93a9cc, sky: 0x1b2a3d, ground: 0x090e14, sunI: 0.18, hemiI: 0.42, exp: 0.96, fogD: 0.00082, cloud: 0x2c3648 },
-  ];
-  const colA = new THREE.Color();
-  const colB = new THREE.Color();
-
-  function samplePalette(hour) {
-    let a = PALETTE[0];
-    let b = PALETTE[PALETTE.length - 1];
-    for (let i = 0; i < PALETTE.length - 1; i += 1) {
-      if (hour >= PALETTE[i].h && hour <= PALETTE[i + 1].h) {
-        a = PALETTE[i];
-        b = PALETTE[i + 1];
-        break;
-      }
-    }
-    const t = b.h === a.h ? 0 : (hour - a.h) / (b.h - a.h);
-    const mix = (key, target) => {
-      target.setHex(a[key]).lerp(colB.setHex(b[key]), t);
-      return target;
-    };
-    return {
-      top: mix('top', colA).clone(),
-      fog: mix('fog', colA).clone(),
-      sun: mix('sun', colA).clone(),
-      sky: mix('sky', colA).clone(),
-      ground: mix('ground', colA).clone(),
-      cloud: mix('cloud', colA).clone(),
-      sunI: a.sunI + (b.sunI - a.sunI) * t,
-      hemiI: a.hemiI + (b.hemiI - a.hemiI) * t,
-      exp: a.exp + (b.exp - a.exp) * t,
-      fogD: a.fogD + (b.fogD - a.fogD) * t,
-    };
-  }
-
-  // Awan: gumpalan pipih yang bergerak mengikuti angin.
-  const CLOUD_COUNT = 36;
-  const clouds = new THREE.InstancedMesh(
-    new THREE.IcosahedronGeometry(1, 1),
-    new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, flatShading: true, depthWrite: false }),
-    CLOUD_COUNT,
-  );
-  clouds.frustumCulled = false;
-  clouds.castShadow = false;
-  clouds.receiveShadow = false;
-  scene.add(clouds);
-  const cloudData = [];
-  for (let i = 0; i < CLOUD_COUNT; i += 1) {
-    const puff = {
-      x: -1700 + rand() * 3400,
-      y: 300 + rand() * 170,
-      z: -1700 + rand() * 3400,
-      sx: 44 + rand() * 74,
-      sy: 10 + rand() * 8,
-      sz: 26 + rand() * 42,
-      speed: 3 + rand() * 5,
-    };
-    cloudData.push(puff);
-  }
-  const cloudMatrix = new THREE.Matrix4();
-  const cloudQuat = new THREE.Quaternion();
-  const cloudPos = new THREE.Vector3();
-  const cloudScale = new THREE.Vector3();
-  let cloudAcc = 0;
-  function updateClouds(dt) {
-    cloudAcc += dt;
-    if (cloudAcc < 0.05) return;
-    const step = cloudAcc;
-    cloudAcc = 0;
-    for (let i = 0; i < CLOUD_COUNT; i += 1) {
-      const puff = cloudData[i];
-      puff.x += puff.speed * step;
-      if (puff.x > 1800) puff.x = -1800;
-      cloudPos.set(puff.x, puff.y, puff.z);
-      cloudScale.set(puff.sx, puff.sy, puff.sz);
-      cloudMatrix.compose(cloudPos, cloudQuat, cloudScale);
-      clouds.setMatrixAt(i, cloudMatrix);
-    }
-    clouds.instanceMatrix.needsUpdate = true;
-  }
-
-  // Hujan: titik-titik jatuh di sekitar kamera.
-  const RAIN_COUNT = 1500;
-  const rainPositions = new Float32Array(RAIN_COUNT * 3);
+  const RAIN_COUNT = 2400;
+  const rainPositions = new Float32Array(RAIN_COUNT * 6);
   for (let i = 0; i < RAIN_COUNT; i += 1) {
-    rainPositions[i * 3] = (rand() - 0.5) * 1100;
-    rainPositions[i * 3 + 1] = rand() * 320;
-    rainPositions[i * 3 + 2] = (rand() - 0.5) * 1100;
+    const x = (rand() - 0.5) * 1100;
+    const y = rand() * 320;
+    const z = (rand() - 0.5) * 1100;
+    rainPositions.set([x, y, z, x + 0.6, y - 5, z + 0.3], i * 6);
   }
   const rainGeometry = new THREE.BufferGeometry();
   rainGeometry.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
-  const rain = new THREE.Points(
+  // Garis pendek miring lebih terbaca sebagai hujan dibanding titik.
+  const rain = new THREE.LineSegments(
     rainGeometry,
-    new THREE.PointsMaterial({ color: 0xb6d2de, size: 1.7, transparent: true, opacity: 0.55, depthWrite: false }),
+    new THREE.LineBasicMaterial({ color: 0xc9dbe6, transparent: true, opacity: 0.45, depthWrite: false }),
   );
   rain.visible = false;
   rain.frustumCulled = false;
   scene.add(rain);
 
-  // Bulan dan bintang untuk malam.
   const moon = new THREE.Mesh(
     new THREE.SphereGeometry(36, 20, 14),
     new THREE.MeshBasicMaterial({ color: 0xf4f6ff, fog: false, transparent: true, opacity: 0 }),
@@ -442,7 +487,7 @@ export function createViewport(canvas) {
   for (let i = 0; i < 600; i += 1) {
     const theta = rand() * Math.PI * 2;
     const phi = rand() * Math.PI * 0.42;
-    const r = 2900;
+    const r = 2800;
     starPositions[i * 3] = Math.cos(theta) * Math.cos(phi) * r;
     starPositions[i * 3 + 1] = 380 + Math.sin(phi) * r;
     starPositions[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * r;
@@ -451,160 +496,308 @@ export function createViewport(canvas) {
   starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
   const stars = new THREE.Points(
     starGeometry,
-    new THREE.PointsMaterial({ color: 0xdfe9ff, size: 3.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }),
+    new THREE.PointsMaterial({ color: 0xdfe9ff, size: 2.6, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }),
   );
   stars.frustumCulled = false;
   scene.add(stars);
 
-  const WEATHER_NAME = { cerah: 'Cerah', berawan: 'Berawan', hujan: 'Hujan' };
+  const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const lightning = { timer: 6, flash: 0 };
+
+  const sunOffset = new THREE.Vector3(-360, 620, -300);
+  const sunDir = new THREE.Vector3();
+  let current = samplePalette(8);
+  let night = 0;
+  // Mode blueprint: langit, kabut, dan pencahayaan jadi datar dan terang (lihat blueprint.js).
+  let blueprint = false;
+  const BLUEPRINT_BG = new THREE.Color(0xe9eff6);
+  let baseHemi = 1;
+  let baseFog = 0.00022;
+
+  const CLOUD_COVER = { cerah: 0.28, berawan: 0.55, hujan: 0.82, badai: 0.95 };
 
   function applyEnvironment() {
     const p = samplePalette(env.hour);
-    const wet = env.weather === 'hujan' ? 1 : env.weather === 'berawan' ? 0.4 : 0;
-    scene.background.copy(p.top);
-    scene.fog.color.copy(p.fog);
-    scene.fog.density = p.fogD * (1 + wet * 0.95);
+    current = p;
+    const wet = wetness(env.weather);
+    const s = sunDirection(env.hour);
+    night = p.night;
+
+    scene.fog.color.copy(p.fog).lerp(new THREE.Color(0x7f8a92), wet * 0.55 * (1 - night * 0.7));
+    baseFog = p.fogD * (1 + wet * 2.2);
+    scene.background.copy(scene.fog.color);
+
     sun.color.copy(p.sun);
-    sun.intensity = p.sunI * (1 - wet * 0.5);
+    sun.intensity = p.sunI * (1 - wet * 0.72);
     hemi.color.copy(p.sky);
     hemi.groundColor.copy(p.ground);
-    hemi.intensity = p.hemiI;
-    renderer.toneMappingExposure = p.exp;
-    clouds.material.color.copy(p.cloud);
-    clouds.material.opacity = env.weather === 'hujan' ? 0.96 : env.weather === 'berawan' ? 0.88 : 0.72;
+    baseHemi = p.hemiI * (1 + wet * 0.15);
+    hemi.intensity = baseHemi;
+    renderer.toneMappingExposure = p.exp * (1 - wet * 0.12);
+    scene.environmentIntensity = p.envI * (1 - wet * 0.35);
 
-    const angle = ((env.hour - 6) / 12) * Math.PI;
-    const elev = Math.sin(angle);
-    const day = Math.max(0, elev);
-    sunOffset.set(Math.cos(angle) * 640, 200 + day * 760, -300 + Math.sin(angle * 0.6) * 220);
+    // Lampu utama: matahari saat siang, cahaya bulan (dari atas) saat malam.
+    if (s.elev > -0.05) sunOffset.set(s.x, Math.max(80, s.y), s.z);
+    else sunOffset.set(-520, 900, -760);
 
-    const night = clamp((0.04 - elev) * 4, 0, 1);
-    moon.material.opacity = night * 0.92;
-    stars.material.opacity = night * 0.9;
-    rain.visible = env.weather === 'hujan';
-    ground.material.color.setHex(elev > 0 ? 0xd8e2cf : 0x5e6a64);
+    sunDir.set(s.x, s.y, s.z).normalize();
+    for (const target of [sky, envSky]) {
+      const u = target.material.uniforms;
+      u.sunPosition.value.copy(sunDir);
+      u.cloudCoverage.value = CLOUD_COVER[env.weather] ?? 0.3;
+      u.cloudDensity.value = 0.4 + wet * 0.5;
+      u.skyGrey.value = wet * 0.85;
+      u.skyGain.value = 0.55 * (1 - wet * 0.45);
+      u.turbidity.value = 4.5 + wet * 6;
+    }
+
+    moon.material.opacity = night * 0.92 * (1 - wet);
+    stars.material.opacity = night * 0.9 * (1 - wet);
+    rain.visible = wet >= 0.7;
+    rainGeometry.setDrawRange(0, (env.weather === 'badai' ? RAIN_COUNT : Math.floor(RAIN_COUNT * 0.55)) * 2);
+    rain.material.opacity = env.weather === 'badai' ? 0.55 : 0.4;
+    if (blueprint) applyBlueprintLook();
+  }
+
+  /** Menimpa hasil palet: siang datar, tanpa kabut, langit polos, tanpa bulan, bintang, dan hujan. */
+  function applyBlueprintLook() {
+    night = 0;
+    scene.fog.color.copy(BLUEPRINT_BG);
+    scene.background.copy(BLUEPRINT_BG);
+    baseFog = 0;
+    sun.color.set(0xffffff);
+    sun.intensity = 1.25;
+    hemi.color.set(0xffffff);
+    hemi.groundColor.set(0xdde5ee);
+    baseHemi = 2.1;
+    hemi.intensity = baseHemi;
+    renderer.toneMappingExposure = 1;
+    scene.environmentIntensity = 0.25;
+    moon.material.opacity = 0;
+    stars.material.opacity = 0;
+    rain.visible = false;
+  }
+
+  function bakeEnvironment(force = false) {
+    const now = performance.now();
+    const due = Math.abs(env.hour - envBakedHour) > 0.25 || envBakedWeather !== env.weather;
+    if (!force && (!due || now - envBakeAt < 150)) return;
+    envBakeAt = now;
+    envBakedHour = env.hour;
+    envBakedWeather = env.weather;
+    const next = pmrem.fromScene(envScene, 0, 0.1, 200);
+    scene.environment = next.texture;
+    envTarget?.dispose();
+    envTarget = next;
   }
 
   function updateRain(dt, focus) {
     if (!rain.visible) return;
     const arr = rainGeometry.attributes.position.array;
-    for (let i = 0; i < RAIN_COUNT; i += 1) {
-      arr[i * 3 + 1] -= dt * 210;
-      if (arr[i * 3 + 1] < 0) {
-        arr[i * 3 + 1] = 320;
-        arr[i * 3] = (rand() - 0.5) * 1100;
-        arr[i * 3 + 2] = (rand() - 0.5) * 1100;
+    const count = rainGeometry.drawRange.count / 2;
+    const fall = dt * (env.weather === 'badai' ? 260 : 210);
+    for (let i = 0; i < Math.min(count, RAIN_COUNT); i += 1) {
+      const o = i * 6;
+      arr[o + 1] -= fall;
+      arr[o + 4] -= fall;
+      if (arr[o + 1] < 0) {
+        const x = (rand() - 0.5) * 1100;
+        const z = (rand() - 0.5) * 1100;
+        arr.set([x, 320, z, x + 0.6, 315, z + 0.3], o);
       }
     }
     rainGeometry.attributes.position.needsUpdate = true;
     if (focus) rain.position.set(focus.x, 0, focus.z);
   }
 
-  let weatherClock = 0;
-  let envDirty = false;
-  function setClock(minutes, dt = 0, focus = null) {
-    if (Number.isFinite(minutes)) {
-      const hour = (minutes / 60) % 24;
-      if (Math.abs(hour - env.hour) > 0.01) {
-        env.hour = hour;
-        envDirty = true;
+  function updateLightning(dt) {
+    if (env.weather !== 'badai' || reducedMotion) {
+      if (lightning.flash) {
+        lightning.flash = 0;
+        hemi.intensity = baseHemi;
       }
+      return;
     }
-    weatherClock += dt * 2.5;
-    if (weatherClock >= env.nextWeather) {
-      weatherClock = 0;
-      env.nextWeather = 55 + rand() * 100;
-      const roll = rand();
-      env.weather = roll < 0.52 ? 'cerah' : roll < 0.84 ? 'berawan' : 'hujan';
+    lightning.timer -= dt;
+    if (lightning.timer <= 0) {
+      lightning.timer = 4 + rand() * 9;
+      lightning.flash = 0.22;
+    }
+    if (lightning.flash > 0) {
+      lightning.flash = Math.max(0, lightning.flash - dt);
+      const pulse = lightning.flash > 0.12 || (lightning.flash > 0.03 && lightning.flash < 0.07) ? 1 : 0;
+      hemi.intensity = baseHemi + pulse * 3.2;
+    } else {
+      hemi.intensity = baseHemi;
+    }
+  }
+
+  let envDirty = true;
+  /**
+   * @param {number} minutes jam shift game dalam menit
+   * @param {number} dt detik (sudah dikali kecepatan)
+   * @param {THREE.Vector3} focus titik fokus kamera
+   * @param {string} [weatherKind] cuaca dari state game
+   */
+  function setClock(minutes, dt = 0, focus = null, weatherKind = null) {
+    if (Number.isFinite(minutes)) env.gameMinutes = minutes;
+    const hour = effectiveHour(env.gameMinutes, env.preview);
+    if (Math.abs(hour - env.hour) > 0.01) {
+      env.hour = hour;
+      envDirty = true;
+    }
+    if (weatherKind && weatherKind !== env.weather) {
+      env.weather = weatherKind;
       envDirty = true;
     }
     if (envDirty) {
       applyEnvironment();
       envDirty = false;
     }
-    updateClouds(dt);
+    bakeEnvironment();
     updateRain(dt, focus);
+    updateLightning(dt);
   }
+
+  function setPreviewHour(hour) {
+    env.preview = hour == null ? null : Number(hour);
+    setClock(env.gameMinutes, 0);
+  }
+
+  function setBlueprint(on) {
+    blueprint = Boolean(on);
+    sky.visible = !blueprint;
+    envDirty = true; // pencahayaan dihitung ulang pada setClock berikutnya
+  }
+
   applyEnvironment();
 
+  // ---- Kualitas ----
   let quality = 'high';
+  let post = null;
+  let size = { w: 1, h: 1 };
+  const listeners = new Set();
+  let perfLast = 0;
+  let perfAcc = 0;
+  let perfFrames = 0;
+  let perfGrace = 90;
+
+  function pixelRatio() {
+    return Math.min(window.devicePixelRatio || 1, QUALITY_SETTINGS[quality].pixelRatio);
+  }
+
+  function rebuildPost() {
+    post?.dispose();
+    post = null;
+    const cfg = QUALITY_SETTINGS[quality];
+    if (cfg.post) {
+      post = createPost(renderer, scene, camera, { ao: cfg.ao, bloom: cfg.bloom });
+      post.setSize(size.w, size.h, pixelRatio());
+    }
+  }
 
   function setQuality(next) {
+    if (!QUALITY_SETTINGS[next]) return;
     quality = next;
-    if (next === 'low') {
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      renderer.shadowMap.enabled = false;
-      sun.castShadow = false;
-      ground.receiveShadow = false;
-    } else {
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.shadowMap.enabled = true;
-      sun.castShadow = true;
-      ground.receiveShadow = true;
-      renderer.shadowMap.needsUpdate = true;
-    }
+    const cfg = QUALITY_SETTINGS[next];
+    renderer.setPixelRatio(pixelRatio());
+    renderer.setSize(size.w, size.h, false);
+    renderer.shadowMap.enabled = cfg.shadows;
+    sun.castShadow = cfg.shadows;
+    renderer.shadowMap.needsUpdate = true;
     scene.traverse((obj) => {
-      if (obj.isMesh && obj.material) obj.material.needsUpdate = true;
+      if (obj.isMesh && obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => { m.needsUpdate = true; });
+      }
     });
+    rebuildPost();
+    perfAcc = 0;
+    perfFrames = 0;
+    perfLast = 0;
+    perfGrace = 90;
+    listeners.forEach((fn) => fn(quality));
+  }
+
+  function setCameraMode(mode) {
+    const next = mode === 'ortho' ? orthoCamera : perspCamera;
+    if (next === camera) return;
+    camera = next;
+    cameraMode = mode === 'ortho' ? 'ortho' : 'persp';
+    resize();
+    rebuildPost();
   }
 
   function resize() {
     const width = canvas.clientWidth || window.innerWidth;
     const height = canvas.clientHeight || window.innerHeight;
+    size = { w: width, h: height };
+    renderer.setPixelRatio(pixelRatio());
     renderer.setSize(width, height, false);
-    camera.aspect = width / Math.max(1, height);
-    camera.updateProjectionMatrix();
-  }
-
-  // Perenderan software (SwiftShader/llvmpipe) tidak sanggup bayangan penuh:
-  // langsung pakai kualitas rendah supaya input tidak tersendat.
-  try {
-    const gl = renderer.getContext();
-    const info = gl.getExtension('WEBGL_debug_renderer_info');
-    const gpu = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '');
-    if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) setQuality('low');
-  } catch {
-    /* WebGL tanpa ekstensi debug: biarkan deteksi fps yang memutuskan. */
+    perspCamera.aspect = width / Math.max(1, height);
+    perspCamera.updateProjectionMatrix();
+    post?.setSize(width, height, pixelRatio());
   }
 
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   resize();
 
+  let softwareGpu = false;
+  try {
+    const gl = renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    softwareGpu = isSoftwareGpu(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '');
+  } catch {
+    /* WebGL tanpa ekstensi debug: biarkan deteksi fps yang memutuskan. */
+  }
+  let autoQuality = !forcedQuality;
+  setQuality(forcedQuality ?? (softwareGpu ? 'low' : 'high'));
+  bakeEnvironment(true);
+
   const shadowFocus = new THREE.Vector3(Infinity, 0, Infinity);
   let shadowTick = 0;
 
-  // Turunkan kualitas sendiri kalau frame lambat (laptop tanpa GPU, layar besar):
-  // bayangan dan resolusi dikurangi supaya klik dan kamera tetap responsif.
-  let perfLast = 0;
-  let perfAcc = 0;
-  let perfFrames = 0;
+  // Turunkan kualitas sendiri kalau frame lambat (laptop tanpa GPU, layar besar).
   function adaptQuality() {
     const now = performance.now();
     if (!perfLast) {
       perfLast = now;
       return;
     }
-    perfAcc += now - perfLast;
+    const frameMs = now - perfLast;
     perfLast = now;
+    // Abaikan frame awal setelah ganti kualitas (kompilasi shader).
+    if (perfGrace > 0) {
+      perfGrace -= 1;
+      return;
+    }
+    perfAcc += Math.min(frameMs, 120);
     perfFrames += 1;
-    if (perfFrames < 60) return;
+    if (perfFrames < 90) return;
     const average = perfAcc / perfFrames;
     perfAcc = 0;
     perfFrames = 0;
-    if (average > 34 && quality === 'high') setQuality('low');
+    const next = nextQuality(average, quality);
+    if (next !== quality) setQuality(next);
   }
 
-  function render(focus) {
-    if (focus) adaptQuality();
+  function render(focus, { dist = 600 } = {}) {
+    if (focus && autoQuality && document.visibilityState === 'visible') adaptQuality();
+    sky.position.copy(camera.position);
+    // Kamera ortho berdiri jauh di belakang fokus: kabutnya dikurangi supaya kota tidak pudar.
+    scene.fog.density = baseFog * (cameraMode === 'ortho' ? 0.4 : 1);
+
     shadowTick = (shadowTick + 1) % 8;
+    const wantExtent = clamp(Math.round(dist * 0.95 / 40) * 40, 200, 700);
     const focusMoved = focus
-      ? !Number.isFinite(shadowFocus.x) || focus.distanceToSquared(shadowFocus) > 900
+      ? !Number.isFinite(shadowFocus.x) || focus.distanceToSquared(shadowFocus) > (shadowExtent * 0.05) ** 2
       : !Number.isFinite(shadowFocus.x);
 
     // Matahari hanya digeser ketika peta bayangannya ikut digambar ulang;
     // menggeser lampu tanpa memperbarui peta membuat bayangan bergeser.
-    if (focusMoved || shadowTick === 0) {
+    if (focusMoved || shadowTick === 0 || wantExtent !== shadowExtent) {
+      if (wantExtent !== shadowExtent) setShadowExtent(wantExtent);
       if (focus) {
         shadowFocus.copy(focus);
         sun.target.position.set(focus.x, 0, focus.z);
@@ -613,20 +806,50 @@ export function createViewport(canvas) {
       if (!Number.isFinite(shadowFocus.x)) shadowFocus.set(0, 0, 0);
       renderer.shadowMap.needsUpdate = true;
     }
-    renderer.render(scene, camera);
+    if (post) {
+      post.setBloom(0.22 + night * 0.38);
+      post.render();
+    } else {
+      renderer.render(scene, camera);
+    }
   }
 
   return {
     renderer,
     scene,
-    camera,
+    get camera() {
+      return camera;
+    },
+    perspCamera,
+    orthoCamera,
     sun,
     ground,
     render,
     resize,
-    setQuality,
+    setQuality(next) {
+      // Pilihan manual dari pemain mematikan penurunan otomatis.
+      autoQuality = false;
+      setQuality(next);
+    },
+    setAutoQuality(next) {
+      autoQuality = true;
+      setQuality(next);
+    },
+    onQualityChange(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
     setClock,
+    setPreviewHour,
+    setBlueprint,
+    setCameraMode,
+    getCameraMode: () => cameraMode,
+    getPreviewHour: () => env.preview,
+    getSkyHour: () => env.hour,
+    getNight: () => night,
     getWeather: () => WEATHER_NAME[env.weather] ?? 'Cerah',
     getQuality: () => quality,
+    isSoftwareGpu: () => softwareGpu,
+    getPalette: () => current,
   };
 }

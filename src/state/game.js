@@ -1,24 +1,64 @@
 import { mulberry32, pick, range, intBetween } from '../util/rng.js';
-import {
-  linkBudget,
-  installCost,
-  INSTALL_FEE,
-  backboneCost,
-  backboneSeconds,
-  serverExtendCost,
-  SERVER_EXTEND_SECONDS,
-  SERVER_EXTEND_PORTS,
-} from './network.js';
-import { findPath, pathToPoints } from '../sim/pathfind.js';
-import { ODP_RADIUS } from './topology.js';
+import { linkBudget, installCost, INSTALL_FEE } from './network.js';
+import { ODP_RADIUS, recomputeCoverage } from './topology.js';
 import { clamp } from '../util/format.js';
+import { createWeather, stepWeather, modifiers } from './weather.js';
+import { completeWork, fiberToOdp, metersFromPop, stepBuilds } from './build.js';
+import { stepTutorial, practiceExpired, practiceWrongMitigation } from './tutorial.js';
+import { rulesFor, levelOutcome } from './levels.js';
+import { challengeOutcome, challengeMix, pickByMix } from './challenges.js';
+import { createBilling, recordSubscriber, promiseOutcome, billDay, hashString, makeWishes, wishOf } from './citizens.js';
+import { regionMods } from './regions.js';
+import {
+  createCrew,
+  createFinance,
+  setPreset,
+  runPayroll,
+  sweepCrew,
+  freeCrew,
+  claimCrew,
+  releaseCrew,
+  LEVEL_FACTOR,
+  LEVEL_SUCCESS,
+  SKILLS,
+  DEFAULT_PRESET,
+} from './crew.js';
+
+export {
+  placeNode,
+  moveNode,
+  cancelPlan,
+  canDemolish,
+  demolishNode,
+  demolishPole,
+  confirmNode,
+  planInfo,
+  cablePlan,
+  startCable,
+  flipCableSide,
+  moveCablePole,
+  resetCableEdit,
+  workFor,
+  workProgress,
+  networkStats,
+  odcCapacity,
+  ponUsed,
+  metersFromPop,
+  fiberToOdp,
+  buildProgress,
+  finishBuilds,
+  BUILD_SECONDS,
+} from './build.js';
 
 export const DAYS = 7;
 export const DAY_SECONDS = 240;
-export const START_MONEY = 6_000_000;
+/** Modal awal cukup untuk satu ODC + feeder + beberapa tiang ODP. */
+export const START_MONEY = 30_000_000;
 export const TICKET_LIMIT = 3;
-export const DAILY_OPEX = 800_000;
-export const PASSIVE_PER_SUB = 15_000;
+export const DAILY_OPEX = 1_000_000;
+export const PASSIVE_PER_SUB = 45_000;
+/** Radius area permintaan pasang di tiket RT/RW net. */
+export const AREA_RADIUS = 110;
 
 export const SOC_OPTIONS = [
   {
@@ -74,10 +114,16 @@ export const SOC_PLAYBOOK = {
   },
 };
 
-const TYPE_DEADLINE = { rtnet: 165, noc: 115, soc: 50 };
+const TYPE_DEADLINE = { rtnet: 300, noc: 115, soc: 50 };
 
-export function createGame(topology, seed = 987654) {
+/**
+ * @param {{level?:number|null, mode?:'campaign'|'free'|'challenge'}} [opts]
+ *   level null = permainan klasik (7 hari, semua tiket, tanpa target): tes lama dan demo.
+ */
+export function createGame(topology, seed = 987654, { level = null, mode = 'campaign' } = {}) {
   const game = {
+    level,
+    mode,
     status: 'ready',
     paused: false,
     speed: 1,
@@ -91,241 +137,68 @@ export function createGame(topology, seed = 987654) {
     subscribers: 0,
     tickets: [],
     activeId: null,
-    selectedOdpId: null,
     nextSpawn: 5,
     nextTicketId: 1000,
     outbox: [],
-    stats: { installed: 0, fixed: 0, mitigated: 0, expired: 0, wrong: 0 },
+    stats: { installed: 0, fixed: 0, mitigated: 0, configured: 0, expired: 0, wrong: 0, galian: 0, dropMeters: 0, dropCost: 0 },
     today: { income: 0, expense: 0, completed: 0 },
     history: [],
     works: [],
+    builds: [], // id ODC/ODP yang sedang dibangun
     nextWorkId: 0,
     routeCache: new Map(),
+    // Rute kabel yang diatur pemain sebelum ditarik: {targetId: {from, side, spots}}.
+    cableEdits: {},
+    // Tiket baru mulai masuk setelah ODC pertama mendapat feeder.
+    network: { firstOdcReady: false },
+    // Lab konfigurasi (backend lokal). Tiket `config` hanya muncul bila lab siap.
+    lab: { available: false, scenarios: [] },
+    // Tutorial awal shift (lihat tutorial.js); null = tidak ada tutorial.
+    tutorial: null,
+    // Paket per pelanggan dan tunggakan yang menunggu keputusan (citizens.js).
+    billing: createBilling(),
+    // Penanda cerita data center (jumlah kunjungan, kasus yang sudah tampil).
+    dc: { visits: 0, seen: {}, lastDay: null },
+    // Wilayah data center (regions.js); terkunci setelah pemain memilih (sekali per kampanye).
+    region: 'pusat',
+    regionLocked: false,
     rng: mulberry32(seed),
+    weather: createWeather(seed ^ 0x5eed),
     topology,
     housesById: new Map(topology.houses.map((h) => [h.id, h])),
+    // Kru dan laporan gaji (crew.js). Bawaan Tim Seimbang; pemain memilih paket di awal kampanye.
+    crew: createCrew(),
+    finance: createFinance(),
   };
-  seedBackbone(game);
+  setPreset(game, DEFAULT_PRESET);
+  game.outbox = [];
   return game;
-}
-
-/** ODP yang sudah dilayani dari ODC sejak awal (jalur pendek, sudah ada). */
-const PREFED_METERS = 320;
-
-function seedBackbone(game) {
-  for (const odc of game.topology.odcs) {
-    const route = routeBetween(game, 'POP', odc.id);
-    if (route) odc.feeder = { from: 'POP', mode: 'udara', meters: route.meters, points: route.points };
-  }
-  for (const odp of game.topology.odps) {
-    const route = odp.odcId ? routeBetween(game, odp.odcId, odp.id) : null;
-    if (route && route.meters <= PREFED_METERS) {
-      odp.fed = true;
-      odp.backbone = { from: odp.odcId, mode: 'udara', meters: route.meters, points: route.points };
-    }
-  }
-}
-
-/** Jarak jalur kabel dari data center (POP) ke sebuah simpul, dalam meter. */
-export function metersFromPop(game, nodeId) {
-  const route = routeBetween(game, 'POP', nodeId);
-  return route ? route.meters : Infinity;
-}
-
-/** Kandidat area pemasangan: dekat data center dulu, lalu yang paling banyak rumahnya. */
-function candidateOdps(game, limit = 3) {
-  const busy = new Set(
-    game.tickets.filter((t) => t.state === 'open').flatMap((t) => [
-      t.payload.odpId,
-      ...(t.payload.candidates ?? []).map((c) => c.odpId),
-    ]),
-  );
-  return game.topology.odps
-    .filter((odp) => !busy.has(odp.id) && odp.ports - odp.used >= 2 && odp.houses.filter((h) => !h.installed).length >= 1)
-    .map((odp) => ({
-      odp,
-      meters: metersFromPop(game, odp.id),
-      free: odp.houses.filter((h) => !h.installed).length,
-    }))
-    .sort((a, b) => a.meters - b.meters || b.free - a.free)
-    .slice(0, limit);
-}
-
-/** Jalur kabel menyusuri jalan kota dari satu titik ke titik lain; hasilnya di-cache. */
-function routeBetween(game, fromId, toId) {
-  const key = `${fromId}>${toId}`;
-  const cached = game.routeCache.get(key);
-  if (cached) return cached;
-  const from = game.topology.nodes.get(fromId);
-  const to = game.topology.nodes.get(toId);
-  const graph = game.topology.graph;
-  if (!from || !to || !graph) return null;
-  const ids = findPath(graph, from.nodeId, to.nodeId);
-  if (!ids || ids.length < 2) return null;
-  const points = pathToPoints(graph, ids);
-  let meters = 0;
-  for (let i = 1; i < points.length; i += 1) {
-    meters += Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
-  }
-  const route = { from: fromId, to: toId, meters: Math.round(meters), points };
-  game.routeCache.set(key, route);
-  return route;
-}
-
-/** POP, ODC, dan ODP yang sudah punya server cabang boleh jadi sumber jalur. */
-function feedersOf(game) {
-  const list = [game.topology.pop, ...game.topology.odcs];
-  for (const odp of game.topology.odps) {
-    if (odp.extension && odp.fed) list.push(odp);
-  }
-  return list;
-}
-
-function nearestFeederRoute(game, odpId) {
-  let best = null;
-  for (const feeder of feedersOf(game)) {
-    if (!feeder || feeder.id === odpId) continue;
-    const route = routeBetween(game, feeder.id, odpId);
-    if (route && (!best || route.meters < best.meters)) best = route;
-  }
-  return best;
-}
-
-export function isFed(game, odpId) {
-  return Boolean(game.topology.nodes.get(odpId)?.fed);
-}
-
-export function workFor(game, odpId) {
-  return game.works.find((work) => work.odpId === odpId) ?? null;
-}
-
-/** Rencana jalur untuk ODP yang belum tersambung; null kalau sudah punya backbone. */
-export function backbonePlan(game, odpId) {
-  const odp = game.topology.nodes.get(odpId);
-  if (!odp || odp.kind !== 'odp' || odp.fed) return null;
-  const route = nearestFeederRoute(game, odpId);
-  if (!route) return null;
-  const plan = { from: route.from, meters: route.meters, points: route.points };
-  for (const mode of ['udara', 'galian']) {
-    plan[mode] = {
-      mode,
-      cost: backboneCost(route.meters, mode),
-      seconds: backboneSeconds(route.meters, mode),
-    };
-  }
-  return plan;
-}
-
-/** Rencana menjadikan sebuah ODP server cabang yang melayani tetangganya. */
-export function extensionPlan(game, odpId) {
-  const odp = game.topology.nodes.get(odpId);
-  if (!odp || odp.kind !== 'odp' || odp.extension || !odp.fed) return null;
-  const route = nearestFeederRoute(game, odpId);
-  if (!route) return null;
-  return {
-    from: route.from,
-    meters: route.meters,
-    cost: serverExtendCost(route.meters),
-    seconds: SERVER_EXTEND_SECONDS,
-  };
-}
-
-export function startBackbone(game, odpId, mode) {
-  if (game.status !== 'playing') return { ok: false, reason: 'Shift belum berjalan.' };
-  const plan = backbonePlan(game, odpId);
-  if (!plan) {
-    return {
-      ok: false,
-      reason: isFed(game, odpId) ? `${odpId} sudah punya backbone.` : `Tidak ada jalur dari sumber mana pun ke ${odpId}.`,
-    };
-  }
-  if (workFor(game, odpId)) return { ok: false, reason: `Masih ada pekerjaan jalur di ${odpId}.` };
-  const option = plan[mode];
-  if (!option) return { ok: false, reason: 'Pilih kabel udara atau galian.' };
-  if (game.money < option.cost) {
-    return { ok: false, reason: `Kas kurang untuk jalur ${mode} (${option.cost.toLocaleString('id-ID')}).` };
-  }
-
-  game.money -= option.cost;
-  game.today.expense += option.cost;
-  const work = {
-    id: `BB-${(game.nextWorkId += 1)}`,
-    kind: 'backbone',
-    odpId,
-    from: plan.from,
-    mode,
-    meters: plan.meters,
-    points: plan.points,
-    cost: option.cost,
-    startAt: game.elapsed,
-    doneAt: game.elapsed + option.seconds,
-    seconds: option.seconds,
-  };
-  game.works.push(work);
-
-  // Tiket yang menunggu jalur ini diberi waktu tambahan sepanjang pengerjaan.
-  for (const ticket of game.tickets) {
-    if (ticket.state === 'open' && ticket.type === 'rtnet' && ticket.payload.odpId === odpId) {
-      ticket.deadline += option.seconds + 20;
-    }
-  }
-
-  pushEvent(game, { type: 'work', work });
-  return { ok: true, work };
-}
-
-export function startExtension(game, odpId) {
-  if (game.status !== 'playing') return { ok: false, reason: 'Shift belum berjalan.' };
-  const plan = extensionPlan(game, odpId);
-  if (!plan) return { ok: false, reason: `${odpId} belum bisa jadi server cabang.` };
-  if (workFor(game, odpId)) return { ok: false, reason: `Masih ada pekerjaan di ${odpId}.` };
-  if (game.money < plan.cost) {
-    return { ok: false, reason: `Kas kurang (${plan.cost.toLocaleString('id-ID')}).` };
-  }
-
-  game.money -= plan.cost;
-  game.today.expense += plan.cost;
-  const work = {
-    id: `EX-${(game.nextWorkId += 1)}`,
-    kind: 'extension',
-    odpId,
-    from: plan.from,
-    mode: 'udara',
-    meters: plan.meters,
-    points: plan.points,
-    cost: plan.cost,
-    startAt: game.elapsed,
-    doneAt: game.elapsed + plan.seconds,
-    seconds: plan.seconds,
-  };
-  game.works.push(work);
-  pushEvent(game, { type: 'work', work });
-  return { ok: true, work };
-}
-
-/** Progres pekerjaan jalur untuk panel UI. */
-export function workProgress(game, work) {
-  if (!work) return null;
-  const span = work.doneAt - work.startAt || 1;
-  return {
-    ...work,
-    remaining: Math.max(0, work.doneAt - game.elapsed),
-    ratio: Math.max(0, Math.min(1, (game.elapsed - work.startAt) / span)),
-  };
 }
 
 export function startGame(game) {
   game.status = 'playing';
   game.paused = false;
-  // Satu tiket langsung tersedia begitu shift dimulai, jadi antrean tidak kosong.
-  spawnTicket(game);
-  game.nextSpawn = 20;
+  game.nextSpawn = 4;
   pushEvent(game, { type: 'start' });
 }
 
 function pushEvent(game, event) {
   game.outbox.push(event);
 }
+
+/** Skenario dari backend lab; daftar kosong berarti lab tidak tersedia. */
+export function setLabScenarios(game, scenarios) {
+  game.lab.scenarios = Array.isArray(scenarios) ? scenarios : [];
+  game.lab.available = game.lab.scenarios.length > 0;
+}
+
+/** Hadiah turun 15% per petunjuk yang dipakai, minimal 40%. */
+export function configRewardFactor(hintsUsed = 0) {
+  return clamp(1 - 0.15 * hintsUsed, 0.4, 1);
+}
+
+/** Pada hari ke-2 ke atas, satu dari tiga tiket (kira-kira) jadi tiket konfigurasi bila lab siap. */
+export const CONFIG_CHANCE = 0.3;
 
 export function cardOf(game) {
   return {
@@ -346,85 +219,187 @@ export function openTickets(game) {
   return game.tickets.filter((t) => t.state === 'open');
 }
 
+/**
+ * Jenis tiket dari satu roll. `nocBias` (dari cuaca) melebarkan pita NOC:
+ * hujan/badai membuat kabel udara lebih sering bermasalah.
+ */
+export function pickTicketType(day, roll, nocBias = 0, rules = null) {
+  const bias = clamp(nocBias, 0, 0.5);
+  const socBias = clamp(rules?.socBias ?? 0, 0, 0.3); // wilayah: serangan lebih sering
+  const d = rules?.nocLight ? 1 : day; // level awal: dominan RT/RW seperti hari pertama
+  let type;
+  if (d <= 1) type = roll < 0.66 - bias ? 'rtnet' : 'noc';
+  else if (roll < 0.4 - bias * 0.6) type = 'rtnet';
+  else if (roll < 0.74 + bias * 0.4 - socBias) type = 'noc';
+  else type = 'soc';
+  // Level yang belum membuka SOC menggantinya dengan gangguan NOC.
+  if (type === 'soc' && rules && !rules.soc) type = 'noc';
+  return type;
+}
+
+/** Peluang gejala putus total (LOS) dibanding latensi. */
+export function losChance(losBias = 0) {
+  return clamp(0.55 + losBias, 0, 0.95);
+}
+
 function ticketType(game) {
-  const rng = game.rng;
-  const roll = rng();
-  if (game.day <= 1) return roll < 0.66 ? 'rtnet' : 'noc';
-  if (roll < 0.4) return 'rtnet';
-  if (roll < 0.74) return 'noc';
-  return 'soc';
-}
-
-function availableOdp(game, type) {
-  const busy = new Set(
-    game.tickets
-      .filter((t) => t.state === 'open' && t.payload.odpId)
-      .map((t) => t.payload.odpId),
+  // Tantangan harian menentukan komposisi tiketnya sendiri (mis. banyak SOC).
+  const mix = challengeMix(game);
+  if (mix) return pickByMix(mix, game.rng());
+  const mods = regionMods(game);
+  return pickTicketType(
+    game.day,
+    game.rng(),
+    modifiers(game.weather).nocBias + mods.noc,
+    { ...rulesFor(game), socBias: mods.soc },
   );
-  const list = game.topology.odps.filter((odp) => {
-    if (busy.has(odp.id)) return false;
-    if (type === 'noc' && !odp.fed) return false;
-    if (type === 'rtnet' && odp.ports - odp.used < 2) return false;
-    return odp.houses.length >= 3;
-  });
-  if (!list.length) return null;
-  return pick(game.rng, list);
 }
 
-export function spawnTicket(game) {
-  if (openTickets(game).length >= TICKET_LIMIT) return null;
+/** Rumah yang sedang diminta oleh tiket terbuka (tidak boleh ditawarkan dua kali). */
+function busyHouses(game) {
+  const set = new Set();
+  for (const t of game.tickets) {
+    if (t.state === 'open' && t.type === 'rtnet') for (const id of t.payload.houseIds) set.add(id);
+  }
+  return set;
+}
+
+/**
+ * Area permintaan pasang: sekumpulan rumah belum berlangganan di sekitar satu
+ * titik. Diutamakan yang dekat ODC aktif (proyek bertahap dari pusat).
+ */
+export function pickDemandArea(game, rng = game.rng) {
+  const t = game.topology;
+  const busy = busyHouses(game);
+  const hubs = [t.pop, ...t.odcs.filter((o) => o.fed)];
+  const pool = t.houses.filter((h) => {
+    if (h.installed || busy.has(h.id)) return false;
+    const d = Math.min(...hubs.map((n) => Math.hypot(n.x - h.x, n.z - h.z)));
+    return d < 520;
+  });
+  for (let attempt = 0; attempt < 24 && pool.length; attempt += 1) {
+    const seed = pick(rng, pool);
+    const near = t.housesNear(seed.x, seed.z, AREA_RADIUS).filter((h) => !h.installed && !busy.has(h.id));
+    if (near.length < 4) continue;
+    const cx = near.reduce((s, h) => s + h.x, 0) / near.length;
+    const cz = near.reduce((s, h) => s + h.z, 0) / near.length;
+    return { cx, cz, houses: near };
+  }
+  return null;
+}
+
+function availableNocOdp(game) {
+  const busy = new Set(game.tickets.filter((t) => t.state === 'open' && t.payload.odpId).map((t) => t.payload.odpId));
+  const list = game.topology.odps.filter((odp) => odp.fed && odp.used > 0 && !busy.has(odp.id));
+  return list.length ? pick(game.rng, list) : null;
+}
+
+/**
+ * Buat tiket. Tanpa opsi: jenis acak sesuai hari/cuaca. Opsi `type` memaksa
+ * jenis (tutorial); `practice` menandai tiket latihan yang tidak pernah
+ * memotong kas/SLA dan tidak dihitung batas antrean.
+ * @param {{type?:string, practice?:boolean, area?:object, need?:number, odpId?:string,
+ *   symptom?:'los'|'latency', attack?:string, nodeId?:string, deadline?:number}} [opts]
+ */
+export function spawnTicket(game, opts = {}) {
+  const practice = Boolean(opts.practice);
+  if (!practice && openTickets(game).length >= TICKET_LIMIT) return null;
   const rng = game.rng;
-  const type = ticketType(game);
+  const rules = rulesFor(game);
+  let type = opts.type ?? ticketType(game);
+  if (!opts.type && rules.config && game.lab.available && game.day >= 2 && !game.tickets.some((t) => t.state === 'open' && t.type === 'config')) {
+    if (rng() < CONFIG_CHANCE) type = 'config';
+  }
+  // NOC butuh ODP yang sudah punya pelanggan; kalau belum ada, warga minta pasang dulu.
+  const nocOdp = type === 'noc' ? (opts.odpId ? game.topology.nodes.get(opts.odpId) : availableNocOdp(game)) : null;
+  if (type === 'noc' && !nocOdp) {
+    if (opts.type) return null;
+    type = 'rtnet';
+  }
   const id = `T-${(game.nextTicketId += 1)}`;
+  const deadlineFor = (fallback) => game.elapsed + (opts.deadline ?? Math.round(fallback * rules.deadlineMul));
   let ticket = null;
 
   if (type === 'rtnet') {
-    const options = candidateOdps(game);
-    if (!options.length) return null;
-    const candidates = options.map((o) => ({ odpId: o.odp.id, meters: o.meters, houses: o.free }));
-    const first = candidates[0];
-    const free = Math.min(first.houses, options[0].odp.ports - options[0].odp.used);
-    const need = Math.max(1, Math.min(3 + (rng() < 0.45 ? 1 : 0), free));
+    const area = opts.area ?? pickDemandArea(game);
+    if (!area) return null;
+    const need = Math.min(
+      area.houses.length,
+      opts.need ?? 2 + (rng() < 0.5 ? 1 : 0) + (game.day >= 3 && rng() < 0.4 ? 1 : 0),
+    );
     ticket = {
       id,
       type,
-      title: `Pasang baru RT ${intBetween(rng, 1, 12)}/RW ${intBetween(rng, 1, 9)}`,
-      summary: `Calon pelanggan tersebar di ${candidates.length} area. Pilih yang paling dekat ke data center.`,
-      targetId: first.odpId,
-      deadline: game.elapsed + TYPE_DEADLINE.rtnet,
-      payload: { odpId: first.odpId, candidates, need, installed: 0 },
+      title: `${practice ? 'Latihan · ' : ''}Pasang baru RT ${intBetween(rng, 1, 12)}/RW ${intBetween(rng, 1, 9)}`,
+      summary: `${area.houses.length} rumah di area ini minta internet. Pasang tiang ODP yang menjangkau mereka, sambungkan distribusi dari ODC, lalu tarik drop ke ${need} rumah.`,
+      targetId: 'Area',
+      deadline: deadlineFor(TYPE_DEADLINE.rtnet),
+      payload: {
+        cx: area.cx,
+        cz: area.cz,
+        radius: AREA_RADIUS,
+        houseIds: area.houses.map((h) => h.id),
+        need,
+        installed: 0,
+        // Tiap rumah punya kemauan dan paket sendiri (citizens.js); rumah yang menolak bisa dibujuk.
+        wishes: makeWishes(id, area.houses.map((h) => h.id), need, { fast: regionMods(game).fast, practice }),
+      },
     };
   } else if (type === 'noc') {
-    const odp = availableOdp(game, 'noc');
-    if (!odp) return null;
-    const symptom = rng() < 0.55 ? 'los' : 'latency';
+    const odp = nocOdp;
+    const symptom = opts.symptom ?? (rng() < losChance(modifiers(game.weather).losBias) ? 'los' : 'latency');
     ticket = {
       id,
       type,
-      title: symptom === 'los' ? `${odp.id} link down` : `${odp.id} latensi tinggi`,
+      title: `${practice ? 'Latihan · ' : ''}${symptom === 'los' ? `${odp.id} link down` : `${odp.id} latensi tinggi`}`,
       summary:
         symptom === 'los'
           ? 'ONU hilang dari topologi. Alarm merah di ODP.'
           : 'Paket retransmisi naik, pelanggan mengeluh lag.',
       targetId: odp.id,
-      deadline: game.elapsed + TYPE_DEADLINE.noc,
+      deadline: deadlineFor(TYPE_DEADLINE.noc),
       payload: { odpId: odp.id, symptom, diagnosed: false, dispatched: false },
     };
+  } else if (type === 'config') {
+    const scenario = pick(rng, game.lab.scenarios);
+    ticket = {
+      id,
+      type,
+      title: scenario.title,
+      summary: scenario.story,
+      targetId: 'Lab',
+      deadline: game.elapsed + scenario.deadline,
+      payload: {
+        scenarioId: scenario.id,
+        objectives: scenario.objectives,
+        reward: scenario.reward,
+        penalty: scenario.penalty,
+        hintCount: scenario.hintCount,
+        hintsUsed: 0,
+        attempts: 0,
+        fraction: 0,
+        started: false,
+      },
+    };
   } else {
-    const attack = pick(rng, Object.keys(SOC_PLAYBOOK));
-    const node = rng() < 0.65 ? game.topology.pop : pick(rng, game.topology.odcs);
+    const attack = opts.attack ?? pick(rng, Object.keys(SOC_PLAYBOOK));
+    const fedOdcs = game.topology.odcs.filter((o) => o.fed);
+    const node = opts.nodeId
+      ? game.topology.nodes.get(opts.nodeId) ?? game.topology.pop
+      : rng() < 0.65 || !fedOdcs.length ? game.topology.pop : pick(rng, fedOdcs);
     const play = SOC_PLAYBOOK[attack];
     ticket = {
       id,
       type,
-      title: `${play.label} di ${node.id}`,
+      title: `${practice ? 'Latihan · ' : ''}${play.label} di ${node.id}`,
       summary: play.intel,
       targetId: node.id,
-      deadline: game.elapsed + TYPE_DEADLINE.soc,
+      deadline: deadlineFor(TYPE_DEADLINE.soc),
       payload: { nodeId: node.id, attack, attempts: 0 },
     };
   }
 
+  if (practice) ticket.practice = true;
   game.tickets.push({ ...ticket, state: 'open', createdAt: game.elapsed, resolvedAt: null });
   pushEvent(game, { type: 'ticket', ticket: game.tickets[game.tickets.length - 1] });
   return ticket;
@@ -450,84 +425,90 @@ function fail(game, id, reason) {
   if (!ticket || ticket.state !== 'open') return null;
   ticket.state = 'failed';
   ticket.resolvedAt = game.elapsed;
-  const penalty = ticket.type === 'soc' ? 10 : ticket.type === 'noc' ? 9 : 7;
+  const config = ticket.type === 'config' ? ticket.payload.penalty : null;
+  const penalty = config ? config.sla : ticket.type === 'soc' ? 10 : ticket.type === 'noc' ? 9 : 7;
+  const fine = config ? config.money : 150_000;
   game.sla = clamp(game.sla - penalty, 0, 100);
   game.reputation = clamp(game.reputation - 5, 0, 100);
-  game.money -= 150_000;
-  game.today.expense += 150_000;
+  game.money -= fine;
+  game.today.expense += fine;
   game.stats.expired += 1;
   if (game.activeId === id) game.activeId = null;
   pushEvent(game, { type: 'expired', ticket, reason, penalty });
+  if (ticket.type === 'noc' && !ticket.practice) churnOnOutage(game, ticket);
   return ticket;
 }
 
-export function pickCandidate(game, ticketId, odpId) {
-  const ticket = game.tickets.find((t) => t.id === ticketId && t.state === 'open');
-  if (!ticket || ticket.type !== 'rtnet') return { ok: false, reason: 'Tiket pemasangan tidak aktif.' };
-  if (ticket.payload.installed > 0) {
-    return { ok: false, reason: 'Pemasangan sudah jalan, area tidak bisa diganti.' };
-  }
-  const cand = (ticket.payload.candidates ?? []).find((c) => c.odpId === odpId);
-  const odp = game.topology.nodes.get(odpId);
-  if (!cand || !odp) return { ok: false, reason: `${odpId} bukan calon area tiket ini.` };
-  ticket.payload.odpId = odpId;
-  ticket.targetId = odpId;
-  const free = Math.min(cand.houses, odp.ports - odp.used);
-  ticket.payload.need = clamp(ticket.payload.need, 1, Math.max(1, free));
-  return { ok: true, odp, need: ticket.payload.need };
-}
+/** Peluang tiap pelanggan di ODP bermasalah berhenti langganan saat gangguannya dibiarkan sampai gagal. */
+const CHURN_CHANCE = 0.5;
+const CHURN_REPUTATION = 2;
 
-export function adjustNeed(game, ticketId, delta) {
-  const ticket = game.tickets.find((t) => t.id === ticketId && t.state === 'open');
-  if (!ticket || ticket.type !== 'rtnet') return { ok: false, reason: 'Tiket pemasangan tidak aktif.' };
+/**
+ * Tahap 3 keluhan: gangguan NOC dibiarkan sampai tiketnya gagal, sebagian pelanggan di ODP itu berhenti
+ * (minimal satu bila ada pelanggan). Rumahnya kembali jadi calon pelanggan, tagihannya hilang.
+ */
+function churnOnOutage(game, ticket) {
   const odp = game.topology.nodes.get(ticket.payload.odpId);
-  if (!odp) return { ok: false, reason: 'Area belum dipilih.' };
-  const freeHouses = odp.houses.filter((h) => !h.installed).length;
-  const max = Math.max(1, Math.min(freeHouses, odp.ports - odp.used));
-  const min = Math.max(1, ticket.payload.installed);
-  ticket.payload.need = clamp(ticket.payload.need + delta, min, max);
-  return { ok: true, need: ticket.payload.need, max };
+  if (!odp) return;
+  const customers = game.topology.houses.filter((h) => h.installed && h.odpId === odp.id);
+  if (!customers.length) return;
+  let leaving = customers.filter((h) => hashString(`${ticket.id}:${h.id}:pergi`) / 4294967296 < CHURN_CHANCE);
+  if (!leaving.length) leaving = [customers[0]];
+  for (const house of leaving) {
+    house.installed = false;
+    delete game.billing?.plans?.[house.id];
+    odp.used = Math.max(0, odp.used - 1);
+  }
+  game.subscribers = Math.max(0, game.subscribers - leaving.length);
+  game.reputation = clamp(game.reputation - CHURN_REPUTATION * leaving.length, 0, 100);
+  recomputeCoverage(game.topology);
+  pushEvent(game, { type: 'churn', ticket, odpId: odp.id, houses: leaving });
 }
 
-export function installHouse(game, odpId, houseId) {
-  const odp = game.topology.nodes.get(odpId);
-  const house = game.housesById.get(houseId);
-  const ticket =
-    game.tickets.find(
-      (t) => t.state === 'open' && t.type === 'rtnet' && t.payload.odpId === odpId,
-    ) ?? activeTicket(game);
-  if (!odp || !house) return { ok: false, reason: 'Titik tidak dikenal.' };
-  if (!ticket || ticket.type !== 'rtnet') {
-    return { ok: false, reason: 'Tidak ada tiket pemasangan yang aktif.' };
-  }
-  if (ticket.payload.odpId !== odpId) {
-    return { ok: false, reason: `Tiket ini untuk ${ticket.payload.odpId}, bukan ${odpId}.` };
-  }
-  if (house.installed) return { ok: false, reason: `${house.id} sudah berlangganan.` };
-  if (!odp.fed) {
-    return {
-      ok: false,
-      reason: `${odp.id} belum punya backbone. Bangun jalur dari ${odp.odcId ?? 'ODC'} dulu.`,
-      needsBackbone: true,
-    };
-  }
+/** Tiket pasang baru yang meminta rumah ini (utamakan tiket aktif). */
+export function ticketForHouse(game, houseId) {
+  const open = game.tickets.filter((t) => t.state === 'open' && t.type === 'rtnet' && t.payload.houseIds.includes(houseId));
+  return open.find((t) => t.id === game.activeId) ?? open[0] ?? null;
+}
 
+/** Hitungan drop untuk rumah: meter, anggaran daya OLT→ONT, biaya, ODP-nya. */
+export function dropPreview(game, house) {
+  const odp = house?.odpId ? game.topology.nodes.get(house.odpId) : null;
+  if (!odp) return null;
   const meters = Math.hypot(house.x - odp.x, house.z - odp.z);
-  const budget = linkBudget(meters);
-  const cost = installCost(meters);
+  const fiber = fiberToOdp(game, odp);
+  return { odp, meters, budget: linkBudget({ ...fiber, drop: meters }), cost: installCost(meters), houseId: house.id };
+}
 
-  if (meters > ODP_RADIUS) {
+export function installHouse(game, houseId) {
+  const house = game.housesById.get(houseId);
+  if (!house) return { ok: false, reason: 'Rumah tidak dikenal.' };
+  if (house.installed) return { ok: false, reason: `${house.id} sudah berlangganan.` };
+  const ticket = ticketForHouse(game, houseId);
+  if (!ticket) return { ok: false, reason: 'Rumah ini tidak sedang minta pasang. Lihat area di tiket RT/RW net.' };
+  if (!wishOf(ticket, houseId).wants) {
     return {
       ok: false,
-      reason: `Jarak ${Math.round(meters)} m melewati jangkauan drop ${ODP_RADIUS} m.`,
-      meters,
+      declined: true,
+      ticketId: ticket.id,
+      reason: `${house.id} belum mau berlangganan. Bujuk dengan promo pasang gratis, atau pilih rumah lain.`,
     };
   }
+  const odp = house.odpId ? game.topology.nodes.get(house.odpId) : null;
+  if (!odp) return { ok: false, reason: `Belum ada tiang ODP dalam ${ODP_RADIUS} m dari ${house.id}. Pasang tiang ODP dulu.`, needsOdp: true };
+  if (odp.status === 'plan') return { ok: false, reason: `${odp.id} masih rencana. Klik "Pasang tiang" dulu.` };
+  if (odp.status === 'building') return { ok: false, reason: `${odp.id} masih dibangun. Tunggu tiangnya berdiri.` };
+  if (!odp.fed) {
+    return { ok: false, reason: `${odp.id} belum dapat kabel distribusi dari ODC.`, needsBackbone: true };
+  }
+
+  const preview = dropPreview(game, house);
+  const { meters, budget, cost } = preview;
   if (odp.used >= odp.ports) {
-    return { ok: false, reason: `Port ${odp.id} habis (${odp.ports}/${odp.ports}).`, meters };
+    return { ok: false, reason: `Port ${odp.id} habis (${odp.ports}/${odp.ports}). Pasang tiang ODP baru di dekatnya.`, meters };
   }
   if (!budget.ok) {
-    return { ok: false, reason: `Redaman ${budget.ont.toFixed(1)} dBm di luar batas ONT.`, meters };
+    return { ok: false, reason: `Redaman ${budget.ont.toFixed(1)} dBm di luar batas ONT (−27 dBm).`, meters };
   }
   if (game.money < cost) {
     return { ok: false, reason: `Kas tidak cukup untuk material ${cost.toLocaleString('id-ID')}.`, meters };
@@ -538,33 +519,29 @@ export function installHouse(game, odpId, houseId) {
   game.today.expense += cost;
   game.today.income += INSTALL_FEE;
   house.installed = true;
-  house.odpId = odp.id;
   odp.used += 1;
   game.subscribers += 1;
   game.stats.installed += 1;
+  game.stats.dropMeters += meters;
+  game.stats.dropCost += cost;
   ticket.payload.installed += 1;
+  recordSubscriber(game, house, ticket);
 
   const done = ticket.payload.installed >= ticket.payload.need;
   if (done) {
+    // Janji jadwal ke warga: ditepati menaikkan hadiah, meleset menurunkan reputasi.
+    const promise = promiseOutcome(game, ticket);
+    const note =
+      promise.met === true ? ' · janji jadwal ditepati' : promise.met === false ? ' · janji jadwal meleset' : '';
     complete(game, ticket.id, {
-      reward: 380_000,
+      reward: Math.round((380_000 + ticket.payload.need * 120_000) * promise.mul),
       sla: 2,
-      reputation: 5,
-      note: `${ticket.payload.installed} rumah tersambung`,
+      reputation: 5 + promise.rep,
+      note: `${ticket.payload.installed} rumah tersambung${note}`,
     });
   }
 
-  pushEvent(game, {
-    type: 'install',
-    house,
-    odp,
-    meters,
-    cost,
-    fee: INSTALL_FEE,
-    budget,
-    ticketDone: done,
-  });
-
+  pushEvent(game, { type: 'install', house, odp, meters, cost, fee: INSTALL_FEE, budget, ticketDone: done });
   return { ok: true, meters, cost, budget, done };
 }
 
@@ -612,6 +589,12 @@ export function applyMitigation(game, ticketId, optionKey) {
     return { ok: true, correct: true, play };
   }
 
+  if (ticket.practice) {
+    // Latihan: tidak ada potongan, pemain melihat angka yang seharusnya hilang lalu mencoba lagi.
+    practiceWrongMitigation(game, ticket, optionKey);
+    pushEvent(game, { type: 'soc', ticket, correct: false, optionKey, practice: true });
+    return { ok: false, correct: false, play, practice: true };
+  }
   game.stats.wrong += 1;
   game.money -= 250_000;
   game.sla = clamp(game.sla - 6, 0, 100);
@@ -621,11 +604,184 @@ export function applyMitigation(game, ticketId, optionKey) {
   return { ok: false, correct: false, play };
 }
 
+function openConfigTicket(game, scenarioId) {
+  return (
+    game.tickets.find((t) => t.state === 'open' && t.type === 'config' && t.payload.scenarioId === scenarioId) ?? null
+  );
+}
+
+/** Pemain memulai skenario di lab: tiket yang cocok ditandai sudah dikerjakan. */
+export function markConfigStarted(game, scenarioId) {
+  const ticket = openConfigTicket(game, scenarioId);
+  if (!ticket) return null;
+  ticket.payload.started = true;
+  ticket.payload.attempts = 0;
+  ticket.payload.hintsUsed = 0;
+  ticket.payload.fraction = 0;
+  return ticket;
+}
+
+export function noteConfigHint(game, scenarioId, hintsUsed) {
+  const ticket = openConfigTicket(game, scenarioId);
+  if (ticket) ticket.payload.hintsUsed = hintsUsed;
+  return ticket;
+}
+
+/**
+ * Hasil `lab submit`. Lulus menutup tiket dengan hadiah (dikurangi petunjuk);
+ * gagal hanya mencatat percobaan, pemain boleh memperbaiki sampai tenggat.
+ * @param {{scenarioId:string, passed:boolean, fraction:number, hintsUsed?:number, attempts?:number}} result
+ */
+export function applyConfigResult(game, result) {
+  const ticket = openConfigTicket(game, result.scenarioId);
+  if (!ticket) return { ok: false, reason: 'Tidak ada tiket konfigurasi aktif untuk skenario ini.' };
+  const p = ticket.payload;
+  p.attempts = result.attempts ?? p.attempts + 1;
+  p.hintsUsed = result.hintsUsed ?? p.hintsUsed;
+  p.fraction = result.fraction;
+  if (result.results) p.results = result.results.map((r) => ({ id: r.id, ok: r.ok }));
+
+  if (!result.passed) {
+    pushEvent(game, { type: 'config', ticket, passed: false, fraction: result.fraction });
+    return { ok: true, passed: false };
+  }
+  const factor = configRewardFactor(p.hintsUsed);
+  const reward = Math.round((p.reward.money * factor) / 1000) * 1000;
+  game.stats.configured += 1;
+  complete(game, ticket.id, {
+    reward,
+    sla: p.reward.sla,
+    reputation: 5,
+    note: p.hintsUsed ? `Konfigurasi benar, ${p.hintsUsed} petunjuk dipakai` : 'Konfigurasi benar tanpa petunjuk',
+  });
+  pushEvent(game, { type: 'config', ticket, passed: true, fraction: 1, reward });
+  return { ok: true, passed: true, reward };
+}
+
+// ------------------------------------------------------------------ delegasi ke kru
+
+const TICKET_SKILL = { noc: 'noc', soc: 'security', config: 'engineer' };
+/** Lama kerja dasar (detik game) sebelum dikali faktor level kru. NOC ditambah waktu jalan van. */
+const DELEGATE_BASE = { noc: 15, soc: 12, config: 40 };
+/** Hadiah tiket konfigurasi yang diselesaikan kru (tanpa lab, jadi sedikit lebih kecil). */
+const DELEGATE_CONFIG_REWARD = 0.8;
+const VAN_SPEED = 26;
+
+/** Perkiraan waktu jalan van dari data center ke ODP (garis lurus x 1,4 untuk belokan jalan). */
+function travelSeconds(game, ticket) {
+  const odp = game.topology.nodes.get(ticket.payload.odpId);
+  if (!odp) return 10;
+  const d = Math.hypot(odp.x - game.topology.pop.x, odp.z - game.topology.pop.z) * 1.4;
+  return Math.max(8, Math.round(d / (VAN_SPEED * modifiers(game.weather).vanSpeedMul)));
+}
+
+/**
+ * Pratinjau penyerahan tiket ke kru: kru yang akan bertugas, lama, peluang sukses.
+ * @returns {{ok:boolean, reason?:string, member?:object, seconds?:number, travel?:number, work?:number, success?:number, late?:boolean}}
+ */
+export function delegationInfo(game, ticketId) {
+  const ticket = game.tickets.find((t) => t.id === ticketId);
+  if (!ticket || ticket.state !== 'open') return { ok: false, reason: 'Tiket tidak aktif.' };
+  const skill = TICKET_SKILL[ticket.type];
+  if (!skill) return { ok: false, reason: 'Tiket ini kamu tangani sendiri.' };
+  if (game.tutorial?.active || ticket.practice) return { ok: false, reason: 'Latihan tutorial dikerjakan sendiri.' };
+  if (ticket.payload.delegate) return { ok: false, reason: 'Sudah diserahkan ke kru.' };
+  if (ticket.type === 'noc' && ticket.payload.dispatched) return { ok: false, reason: 'Teknisi sudah di jalan.' };
+  const member = freeCrew(game, skill)[0];
+  if (!member) return { ok: false, reason: `Belum ada ${SKILLS[skill].label} yang bebas.`, skill };
+  const travel = ticket.type === 'noc' ? travelSeconds(game, ticket) : 0;
+  const work = Math.max(3, Math.round(DELEGATE_BASE[ticket.type] * LEVEL_FACTOR[member.level]));
+  const success = ticket.type === 'noc' ? 1 : LEVEL_SUCCESS[member.level];
+  const seconds = travel + work;
+  return { ok: true, member, skill, travel, work, seconds, success, late: game.elapsed + seconds >= ticket.deadline };
+}
+
+export function delegateTicket(game, ticketId) {
+  if (game.status !== 'playing') return { ok: false, reason: 'Shift belum berjalan.' };
+  const info = delegationInfo(game, ticketId);
+  if (!info.ok) return info;
+  const ticket = game.tickets.find((t) => t.id === ticketId);
+  const doneAt = game.elapsed + info.seconds;
+  ticket.payload.delegate = {
+    memberId: info.member.id,
+    startAt: game.elapsed,
+    travelUntil: game.elapsed + info.travel,
+    doneAt,
+    success: info.success,
+  };
+  if (ticket.type === 'noc') ticket.payload.dispatched = true; // pemain tidak bisa mengirim van kedua
+  claimCrew(game, info.skill, { kind: 'tiket', ref: ticket.id, label: `Menangani ${ticket.targetId}`, doneAt });
+  pushEvent(game, { type: 'delegated', ticket, member: info.member, travel: info.travel, work: info.work });
+  return { ok: true, ...info };
+}
+
+function delegateFailed(game, ticket, member, why) {
+  ticket.payload.delegate = null;
+  ticket.payload.attempts = (ticket.payload.attempts ?? 0) + 1;
+  pushEvent(game, { type: 'delegation-failed', ticket, member, why });
+}
+
+function finishDelegation(game, ticket) {
+  const d = ticket.payload.delegate;
+  const member = game.crew.members.find((m) => m.id === d.memberId) ?? null;
+  releaseCrew(game, ticket.id);
+  ticket.payload.delegate = null;
+  const roll = (hashString(`${ticket.id}:${d.memberId}:${ticket.payload.attempts ?? 0}`) % 1000) / 1000;
+  const ok = roll < d.success;
+
+  if (ticket.type === 'noc') {
+    resolveNoc(game, ticket.id);
+    return;
+  }
+  if (ticket.type === 'soc') {
+    if (ok) {
+      applyMitigation(game, ticket.id, SOC_PLAYBOOK[ticket.payload.attack].correct);
+    } else {
+      // Kru salah memilih playbook: sama seperti salah mitigasi, tiket tetap terbuka.
+      ticket.payload.attempts = (ticket.payload.attempts ?? 0) + 1;
+      game.stats.wrong += 1;
+      game.money -= 250_000;
+      game.today.expense += 250_000;
+      game.sla = clamp(game.sla - 6, 0, 100);
+      game.reputation = clamp(game.reputation - 3, 0, 100);
+      pushEvent(game, { type: 'delegation-failed', ticket, member, why: 'soc' });
+    }
+    return;
+  }
+  // Konfigurasi: berhasil menutup tiket dengan hadiah lebih kecil; gagal hanya memakan waktu.
+  if (ok) {
+    const p = ticket.payload;
+    const reward = Math.round((p.reward.money * DELEGATE_CONFIG_REWARD) / 1000) * 1000;
+    game.stats.configured += 1;
+    complete(game, ticket.id, { reward, sla: p.reward.sla, reputation: 5, note: `Dikerjakan ${member?.name ?? 'kru'} tanpa lab` });
+  } else {
+    delegateFailed(game, ticket, member, 'config');
+  }
+}
+
+/** Selesaikan penyerahan yang waktunya habis; bebaskan kru bila tiketnya sudah ditutup (mis. kedaluwarsa). */
+export function stepDelegations(game) {
+  for (const ticket of game.tickets) {
+    if (ticket.state === 'open' && ticket.payload?.delegate && game.elapsed >= ticket.payload.delegate.doneAt) {
+      finishDelegation(game, ticket);
+    }
+  }
+  for (const m of game.crew.members) {
+    if (m.busy?.kind !== 'tiket') continue;
+    const ticket = game.tickets.find((t) => t.id === m.busy.ref);
+    if (!ticket || ticket.state !== 'open') releaseCrew(game, m.busy.ref);
+  }
+}
+
 function endDay(game) {
-  const passive = game.subscribers * PASSIVE_PER_SUB;
+  // Tagihan pelanggan per paket; yang telat bayar menunggu keputusan pemain.
+  const bill = billDay(game);
+  const passive = bill.paid + bill.carried;
   const opex = DAILY_OPEX;
   game.money += passive - opex;
   game.today.expense += opex;
+  // Gaji kru rekrutan menumpuk tiap hari dan dibayar saat gajian (tidak berlaku di tantangan satu hari).
+  if (game.mode !== 'challenge') runPayroll(game);
   game.today.income += passive;
   game.history.push({
     day: game.day,
@@ -640,14 +796,34 @@ function endDay(game) {
     opex,
     tickets: game.today.completed,
     subscribers: game.subscribers,
+    bill,
   });
+
+  // Tantangan harian: satu hari game. Dinilai sebelum hitungan hari direset, lalu berhenti.
+  if (game.mode === 'challenge' && game.challenge) {
+    game.billing.pending = null;
+    const outcome = challengeOutcome(game);
+    game.status = outcome.passed ? 'won' : 'lost';
+    pushEvent(game, { type: 'challenge-end', ...outcome });
+    return;
+  }
 
   game.today = { income: 0, expense: 0, completed: 0 };
   game.day += 1;
 
-  if (game.day > DAYS) {
-    game.status = 'won';
-    pushEvent(game, { type: 'end', status: 'won' });
+  const rules = rulesFor(game);
+  if (game.day > rules.days) {
+    game.billing.pending = null; // kontrak selesai, tidak ada keputusan tersisa
+    if (game.level == null) {
+      game.status = 'won';
+      pushEvent(game, { type: 'end', status: 'won' });
+      return;
+    }
+    // Level kampanye selesai: tampilkan hari terakhir, bintang dihitung dari kondisi akhir.
+    game.day = rules.days;
+    const outcome = levelOutcome(game);
+    game.status = outcome.status === 'won' ? 'won' : 'lost';
+    pushEvent(game, { type: 'level-end', ...outcome });
     return;
   }
 
@@ -665,7 +841,37 @@ function checkDefeat(game) {
   else if (game.money < 0) reason = 'Kas habis. Perusahaan tidak bisa bayar sewa uplink.';
   if (reason) {
     game.status = 'lost';
-    pushEvent(game, { type: 'end', status: 'lost', reason });
+    if (game.level == null) {
+      pushEvent(game, { type: 'end', status: 'lost', reason });
+      return;
+    }
+    if (game.mode === 'challenge' && game.challenge) {
+      // Kalah di tengah tantangan: bintang 0, tetapi kartu hasil tetap butuh judul dan syaratnya.
+      const out = challengeOutcome(game);
+      pushEvent(game, {
+        type: 'challenge-end',
+        ...out,
+        status: 'failed',
+        passed: false,
+        stars: 0,
+        reason,
+        lines: out.lines.map((l) => ({ ...l, ok: false })),
+      });
+      return;
+    }
+    const type = game.mode === 'free' ? 'free-end' : game.mode === 'challenge' ? 'challenge-end' : 'level-end';
+    pushEvent(game, {
+      type,
+      status: 'failed',
+      passed: false,
+      level: game.level,
+      stars: 0,
+      reason,
+      day: game.day,
+      subscribers: game.subscribers,
+      money: game.money,
+      sla: Math.round(game.sla),
+    });
   }
 }
 
@@ -673,34 +879,47 @@ export function stepGame(game, dt) {
   if (game.status !== 'playing' || game.paused) return;
   const delta = dt * game.speed;
 
+  // Tutorial: bangunan dan kabel tetap jalan, tetapi jam, hari dan cuaca ditahan.
+  const tutorial = Boolean(game.tutorial?.active);
   game.elapsed += delta;
-  game.dayTime += delta;
-  // Shift berjalan dari fajar 06:30 sampai malam 21:30 supaya pergantian
-  // langit, matahari terbenam dan lampu malam ikut terlihat.
-  game.clock = 6.5 * 60 + (game.dayTime / DAY_SECONDS) * 900;
-
-  // Pekerjaan jalur/serve cabang yang selesai langsung aktif.
-  for (const work of game.works) {
-    if (game.elapsed < work.doneAt) continue;
-    work.done = true;
-    const odp = game.topology.nodes.get(work.odpId);
-    if (odp) {
-      if (work.kind === 'backbone') {
-        odp.fed = true;
-        odp.backbone = { from: work.from, mode: work.mode, meters: work.meters, points: work.points };
-      } else {
-        odp.extension = true;
-        odp.ports += SERVER_EXTEND_PORTS;
-      }
-    }
-    pushEvent(game, { type: work.kind === 'backbone' ? 'backbone' : 'extension', work, odp });
+  if (!tutorial) {
+    game.dayTime += delta;
+    // Shift berjalan dari fajar 06:30 sampai malam 21:30 supaya pergantian
+    // langit, matahari terbenam dan lampu malam ikut terlihat.
+    game.clock = 6.5 * 60 + (game.dayTime / DAY_SECONDS) * 900;
+    game.weather.wetBias = rulesFor(game).wetBias + regionMods(game).wet;
+    if (stepWeather(game.weather, delta)) pushEvent(game, { type: 'weather', kind: game.weather.kind });
   }
-  game.works = game.works.filter((work) => !work.done);
+
+  stepBuilds(game);
+  stepDelegations(game);
+  sweepCrew(game);
+
+  // Pekerjaan kabel yang selesai langsung aktif.
+  const finished = game.works.filter((work) => game.elapsed >= work.doneAt);
+  if (finished.length) {
+    game.works = game.works.filter((work) => game.elapsed < work.doneAt);
+    for (const work of finished) completeWork(game, work);
+    // ODC pertama baru aktif: tiket pertama langsung datang.
+    if (game.network.firstOdcReady && !game.tickets.length) game.nextSpawn = Math.min(game.nextSpawn, 3);
+  }
 
   for (const ticket of game.tickets) {
     if (ticket.state === 'open' && game.elapsed >= ticket.deadline) {
+      if (ticket.practice) {
+        practiceExpired(game, ticket);
+        continue;
+      }
       const play = ticket.type === 'soc' ? SOC_PLAYBOOK[ticket.payload.attack] : null;
-      fail(game, ticket.id, play ? `Serangan ${play.label} tidak tertangani.` : 'Tiket melewati tenggat.');
+      fail(
+        game,
+        ticket.id,
+        play
+          ? `Serangan ${play.label} tidak tertangani.`
+          : ticket.type === 'config'
+            ? 'Konfigurasi tidak selesai sebelum tenggat.'
+            : 'Tiket melewati tenggat.',
+      );
     }
   }
 
@@ -708,11 +927,16 @@ export function stepGame(game, dt) {
     (t) => t.state === 'open' || (t.resolvedAt != null && game.elapsed - t.resolvedAt < 9),
   );
 
+  if (tutorial) {
+    stepTutorial(game);
+    return; // tanpa tiket acak, pergantian hari, atau kalah selama tutorial
+  }
+
   game.nextSpawn -= delta;
   if (game.nextSpawn <= 0) {
-    if (game.dayTime > 4 && openTickets(game).length < TICKET_LIMIT) {
+    if (game.network.firstOdcReady && openTickets(game).length < TICKET_LIMIT) {
       spawnTicket(game);
-      game.nextSpawn = range(game.rng, 22, 36);
+      game.nextSpawn = range(game.rng, 26, 40) * rulesFor(game).spawnMul * regionMods(game).spawn;
     } else {
       game.nextSpawn = 4;
     }
@@ -724,12 +948,4 @@ export function stepGame(game, dt) {
   }
 
   checkDefeat(game);
-}
-
-export function gradeOf(game) {
-  const score = game.sla * 0.6 + Math.min(100, game.subscribers * 2) * 0.2 + game.reputation * 0.2;
-  if (score >= 85) return 'A';
-  if (score >= 72) return 'B';
-  if (score >= 60) return 'C';
-  return 'D';
 }

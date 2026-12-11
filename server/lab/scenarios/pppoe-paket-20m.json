@@ -1,0 +1,54 @@
+{
+  "id": "pppoe-paket-20m",
+  "title": "PPPoE paket 20 Mbps untuk Bu Sari",
+  "difficulty": 2,
+  "deadline": 480,
+  "story": "Bu Sari ambil paket rumah 20 Mbps. Di CHR, pelanggan masuk lewat PPPoE di ether3. Siapkan pool alamat pool-pppoe (10.30.0.10-10.30.0.200), profil paket-20m (gateway 10.30.0.1, alamat dari pool-pppoe, limit 20M/20M), PPPoE server di ether3 yang memakai profil itu, dan akun PPPoE bu-sari dengan password bebas yang memakai profil paket-20m.",
+  "reward": { "money": 650000, "sla": 5 },
+  "penalty": { "money": 200000, "sla": 6 },
+  "baseline": [],
+  "checks": [
+    {
+      "id": "pool",
+      "label": "IP pool pool-pppoe berisi 10.30.0.10-10.30.0.200",
+      "type": "exists",
+      "command": "/ip pool print terse",
+      "where": { "name": "pool-pppoe", "ranges": "10.30.0.10-10.30.0.200" },
+      "hint": "Cek /ip pool print: nama dan ranges."
+    },
+    {
+      "id": "profile",
+      "label": "Profil paket-20m: gateway 10.30.0.1, pool-pppoe, limit 20M/20M",
+      "type": "exists",
+      "command": "/ppp profile print terse",
+      "where": {
+        "name": "paket-20m",
+        "local-address": "10.30.0.1",
+        "remote-address": "pool-pppoe",
+        "rate-limit": { "re": "^20M(/20M)?$" }
+      },
+      "hint": "Cek /ppp profile print: local-address, remote-address, rate-limit."
+    },
+    {
+      "id": "server",
+      "label": "PPPoE server aktif di ether3 dengan profil paket-20m",
+      "type": "exists",
+      "command": "/interface pppoe-server server print terse",
+      "where": { "interface": "ether3", "default-profile": "paket-20m", "$enabled": true },
+      "hint": "Cek /interface pppoe-server server print: interface, default-profile, dan status disabled."
+    },
+    {
+      "id": "secret",
+      "label": "Akun bu-sari (service pppoe, profil paket-20m)",
+      "type": "exists",
+      "command": "/ppp secret print terse",
+      "where": { "name": "bu-sari", "service": ["pppoe", "any"], "profile": "paket-20m", "$enabled": true },
+      "hint": "Cek /ppp secret print: name, service, profile."
+    }
+  ],
+  "hints": [
+    "Urutannya: /ip pool, lalu /ppp profile (merujuk pool), lalu /interface pppoe-server server, terakhir /ppp secret.",
+    "Batas kecepatan paket diatur di profil lewat rate-limit, dalam format <upload>/<download>.",
+    "PPPoE server butuh service-name dan interface; default-profile harus profil paket-20m supaya akun tanpa profil khusus ikut terbatasi."
+  ]
+}

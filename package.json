@@ -9,12 +9,20 @@
     "build": "vite build",
     "preview": "vite preview",
     "osm": "node scripts/fetch-osm.mjs",
-    "osm:rail": "node scripts/fetch-rail.mjs"
+    "osm:rail": "node scripts/fetch-rail.mjs",
+    "osm:landuse": "node scripts/fetch-landuse.mjs",
+    "cover": "node scripts/make-cover.mjs",
+    "lab": "node --env-file-if-exists=.env.lab server/index.mjs",
+    "lab:check": "node --env-file-if-exists=.env.lab scripts/lab-check.mjs",
+    "lab:verify": "node --env-file-if-exists=.env.lab scripts/lab-verify.mjs",
+    "test": "node --test \"tests/**/*.test.mjs\""
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/space-grotesk": "^5.3.1",
-    "three": "^0.187.0"
+    "ssh2": "^1.17.0",
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "vite": "^8.4.1"

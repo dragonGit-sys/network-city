@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" font-family="Space Grotesk, Segoe UI, sans-serif">
+  <rect width="480" height="360" rx="14" fill="#0a1617"/>
+  <text x="24" y="38" fill="#93aaa7" font-size="13" letter-spacing="2">KABEL DROP</text>
+  <text x="24" y="62" fill="#eaf3f1" font-size="19" font-weight="700">Makin panjang, makin mahal</text>
+
+  <!-- tiang -->
+  <rect x="54" y="92" width="6" height="150" fill="#a7aca4"/>
+  <rect x="42" y="110" width="30" height="24" rx="3" fill="#0f2a28" stroke="#2fd4c4" stroke-width="1.8"/>
+  <text x="57" y="262" fill="#eaf3f1" font-size="13" font-weight="700" text-anchor="middle">ODP</text>
+
+  <!-- drop pendek -->
+  <path d="M72 118 Q120 140 160 150" stroke="#5fd393" stroke-width="3" fill="none"/>
+  <path d="M160 168 l16 -14 l16 14 v20 h-32z" fill="#17272b" stroke="#5fd393" stroke-width="1.8"/>
+  <text x="176" y="210" fill="#5fd393" font-size="13" font-weight="700" text-anchor="middle">30 m</text>
+  <text x="176" y="228" fill="#c9dad7" font-size="12.5" text-anchor="middle">Rp 165 rb</text>
+  <text x="176" y="246" fill="#5fd393" font-size="12" text-anchor="middle">untung Rp 135 rb</text>
+
+  <!-- drop panjang -->
+  <path d="M72 124 Q260 160 410 150" stroke="#f2a63f" stroke-width="3" fill="none"/>
+  <path d="M396 168 l16 -14 l16 14 v20 h-32z" fill="#17272b" stroke="#f2a63f" stroke-width="1.8"/>
+  <text x="412" y="210" fill="#f2a63f" font-size="13" font-weight="700" text-anchor="middle">90 m</text>
+  <text x="412" y="228" fill="#c9dad7" font-size="12.5" text-anchor="middle">Rp 315 rb</text>
+  <text x="412" y="246" fill="#f2a63f" font-size="12" text-anchor="middle">rugi Rp 15 rb</text>
+
+  <!-- anggaran daya -->
+  <text x="24" y="292" fill="#93aaa7" font-size="12" letter-spacing="1.5">ANGGARAN DAYA OLT → ONT</text>
+  <rect x="24" y="302" width="432" height="16" rx="8" fill="#17272b"/>
+  <rect x="24" y="302" width="300" height="16" rx="8" fill="#5aa9ff" opacity=".55"/>
+  <rect x="324" y="302" width="60" height="16" fill="#2fd4c4" opacity=".7"/>
+  <path d="M420 296 v28" stroke="#f2675f" stroke-width="2"/>
+  <g font-size="11.5" fill="#c9dad7">
+    <text x="30" y="340">splitter + konektor ±20 dB</text>
+    <text x="324" y="340">kabel</text>
+    <text x="456" y="340" fill="#f2675f" text-anchor="end">−27 dBm</text>
+  </g>
+</svg>

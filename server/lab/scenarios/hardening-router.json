@@ -1,0 +1,73 @@
+{
+  "id": "hardening-router",
+  "title": "Hardening router sebelum audit",
+  "difficulty": 3,
+  "deadline": 540,
+  "story": "Auditor datang besok pagi. Router masih dengan pengaturan bawaan yang longgar. Matikan service telnet, ftp, www, dan api. Matikan MAC server dan neighbor discovery (allowed-interface-list/discover-interface-list=none), tolak permintaan DNS dari luar, nyalakan strong-crypto untuk SSH, dan batasi akun teknisi agar hanya bisa login dari 192.168.56.0/24. Jangan sentuh service ssh, ether1, atau akun lab dan admin: itu jalur manajemen lab.",
+  "reward": { "money": 800000, "sla": 6 },
+  "penalty": { "money": 250000, "sla": 7 },
+  "baseline": [
+    "/ip service enable telnet,ftp,www,api",
+    "/tool mac-server set allowed-interface-list=all",
+    "/ip neighbor discovery-settings set discover-interface-list=all",
+    "/ip dns set allow-remote-requests=yes",
+    "/ip ssh set strong-crypto=no",
+    "/user add name=teknisi password=123456 group=read"
+  ],
+  "checks": [
+    {
+      "id": "services",
+      "label": "telnet, ftp, www, dan api sudah dimatikan",
+      "type": "count",
+      "command": "/ip service print terse",
+      "where": { "name": { "re": "^(telnet|ftp|www|api)$" }, "$enabled": true },
+      "max": 0,
+      "hint": "Cek /ip service print: service mana yang belum ber-flag X (disabled)."
+    },
+    {
+      "id": "mac-server",
+      "label": "MAC server dimatikan",
+      "type": "exists",
+      "command": "/tool mac-server print",
+      "where": { "allowed-interface-list": "none" },
+      "hint": "Cek /tool mac-server print: allowed-interface-list."
+    },
+    {
+      "id": "neighbor",
+      "label": "Neighbor discovery dimatikan",
+      "type": "exists",
+      "command": "/ip neighbor discovery-settings print",
+      "where": { "discover-interface-list": "none" },
+      "hint": "Cek /ip neighbor discovery-settings print: discover-interface-list."
+    },
+    {
+      "id": "dns",
+      "label": "DNS tidak menerima permintaan dari luar",
+      "type": "exists",
+      "command": "/ip dns print",
+      "where": { "allow-remote-requests": "no" },
+      "hint": "Cek /ip dns print: allow-remote-requests."
+    },
+    {
+      "id": "ssh",
+      "label": "SSH strong-crypto aktif",
+      "type": "exists",
+      "command": "/ip ssh print",
+      "where": { "strong-crypto": "yes" },
+      "hint": "Cek /ip ssh print: strong-crypto."
+    },
+    {
+      "id": "teknisi",
+      "label": "Akun teknisi dibatasi ke 192.168.56.0/24",
+      "type": "exists",
+      "command": "/user print terse",
+      "where": { "name": "teknisi", "address": "192.168.56.0/24" },
+      "hint": "Cek /user print: kolom address untuk teknisi. Gunakan /user set teknisi address=..."
+    }
+  ],
+  "hints": [
+    "Satu perintah /ip service disable bisa menerima beberapa nama dipisah koma.",
+    "Menu yang dipakai: /ip service, /tool mac-server, /ip neighbor discovery-settings, /ip dns, /ip ssh, /user.",
+    "Untuk akun, sebut namanya langsung: /user set teknisi address=192.168.56.0/24 (lab dan admin dilindungi)."
+  ]
+}

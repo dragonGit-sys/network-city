@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 280" width="240" height="280" role="img" aria-label="Pak Antok, senang">
+  <title>Pak Antok, senang</title>
+  
+  <defs>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a2a14"/><stop offset="1" stop-color="#6b4210"/></linearGradient>
+    <radialGradient id="skin" cx=".36" cy=".28" r=".95"><stop offset="0" stop-color="#e6b183"/><stop offset=".62" stop-color="#cf9663"/><stop offset="1" stop-color="#a8703f"/></radialGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".28"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+    <clipPath id="frame"><rect width="240" height="280" rx="26"/></clipPath>
+    
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="240" height="280" fill="url(#card)"/>
+    <circle cx="120" cy="150" r="104" fill="#fff" opacity=".07"/>
+    
+  <!-- badan: kemeja biru, rompi oranye -->
+  <path d="M26 290 Q30 214 84 196 L156 196 Q210 214 214 290 Z" fill="#26466e"/>
+  <path d="M26 290 Q30 214 84 196 L100 196 L112 290 Z" fill="#ff7a1a"/>
+  <path d="M214 290 Q210 214 156 196 L140 196 L128 290 Z" fill="#ff7a1a"/>
+  <path d="M26 290 Q30 214 84 196 L100 196 L112 290 Z" fill="url(#shade)" opacity=".5"/>
+  <path d="M40 252 L104 244 L106 256 L38 266 Z" fill="#e9eef0" opacity=".95"/>
+  <path d="M200 252 L136 244 L134 256 L202 266 Z" fill="#e9eef0" opacity=".95"/>
+  <path d="M34 232 L98 222 L100 230 L33 240 Z" fill="#e9eef0" opacity=".7"/>
+  <path d="M206 232 L142 222 L140 230 L207 240 Z" fill="#e9eef0" opacity=".7"/>
+  <path d="M96 196 L120 232 L144 196 Z" fill="#1c3558"/>
+  <rect x="104" y="168" width="32" height="36" rx="8" fill="url(#skin)"/>
+  <rect x="104" y="168" width="32" height="14" fill="#000" opacity=".16"/>
+  <!-- tang crimping -->
+  <g transform="translate(170 246) rotate(-28)">
+    <rect x="-6" y="-6" width="12" height="52" rx="6" fill="#d8352b"/>
+    <rect x="10" y="-6" width="12" height="52" rx="6" fill="#b52920"/>
+    <path d="M-4 -6 Q8 -30 20 -6 Z" fill="#aeb7bd" stroke="#6c777e" stroke-width="2"/>
+    <circle cx="8" cy="-8" r="3" fill="#6c777e"/>
+  </g>
+  <!-- telinga, kepala -->
+  <ellipse cx="73" cy="116" rx="8" ry="12" fill="url(#skin)"/><ellipse cx="167" cy="116" rx="8" ry="12" fill="url(#skin)"/>
+  <ellipse cx="120" cy="112" rx="47" ry="55" fill="url(#skin)"/>
+  <path d="M74 100 Q70 86 76 80 L84 96 Z" fill="#2a1a14"/><path d="M166 100 Q170 86 164 80 L156 96 Z" fill="#2a1a14"/>
+  <!-- hidung -->
+  <path d="M116 112 Q111 128 118 130 Q124 131 126 128" stroke="#a8703f" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+  <!-- kumis -->
+  <path d="M96 134 Q107 124 120 131 Q133 124 144 134 Q132 140 120 136 Q108 140 96 134 Z" fill="#241612"/>
+  <path d="M88 92 Q100 85 113 91" stroke="#2a1a14" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M127 91 Q140 85 152 92" stroke="#2a1a14" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="102" cy="108" rx="9" ry="10" fill="#fff"/>
+    <circle cx="102" cy="109" r="5.6" fill="#3a2418"/>
+    <circle cx="102" cy="109" r="2.6" fill="#120a06"/>
+    <circle cx="100" cy="106" r="1.9" fill="#fff"/>
+    
+    <ellipse cx="138" cy="108" rx="9" ry="10" fill="#fff"/>
+    <circle cx="138" cy="109" r="5.6" fill="#3a2418"/>
+    <circle cx="138" cy="109" r="2.6" fill="#120a06"/>
+    <circle cx="136" cy="106" r="1.9" fill="#fff"/>
+    <path d="M103 143 Q120 158 137 143" stroke="#2a1a14" stroke-width="3.6" fill="none" stroke-linecap="round"/>
+      <circle cx="90" cy="132" r="8" fill="#e8734a" opacity=".22"/><circle cx="150" cy="132" r="8" fill="#e8734a" opacity=".22"/><!-- helm proyek -->
+  <path d="M66 92 C64 46 176 46 174 92 Z" fill="#f2c230"/>
+  <path d="M66 92 C64 46 176 46 174 92 Z" fill="url(#shade)" opacity=".35"/>
+  <path d="M112 50 L128 50 L130 92 L110 92 Z" fill="#e2ac14"/>
+  <path d="M84 62 Q120 38 156 62" stroke="#fff" stroke-width="3" fill="none" opacity=".45" stroke-linecap="round"/>
+  <ellipse cx="120" cy="93" rx="62" ry="9" fill="#d9a10f"/>
+  <ellipse cx="120" cy="91" rx="62" ry="8" fill="#f6d04e"/>
+  <rect x="106" y="66" width="28" height="16" rx="3" fill="#fff"/>
+  <path d="M112 74 L120 68 L128 74 M120 68 V79" stroke="#e8591a" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -1,12 +1,15 @@
 /** Random deterministik: semua isi kota & tiket bisa direproduksi dari satu seed. */
 export function mulberry32(a) {
   let t = a >>> 0;
-  return function next() {
+  const next = function next() {
     t = (t + 0x6d2b79f5) >>> 0;
     let r = Math.imul(t ^ (t >>> 15), 1 | t);
     r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
     return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
   };
+  /** Posisi internal, untuk simpan/muat: mulberry32(next.getState()) melanjutkan urutan yang sama. */
+  next.getState = () => t;
+  return next;
 }
 
 export const range = (rng, min, max) => min + rng() * (max - min);

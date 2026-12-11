@@ -15,6 +15,70 @@ export async function loadRail(url = 'data/railway.json') {
   return res.json();
 }
 
+/**
+ * Footprint OSM stasiun/konkors layang tercatat sebagai gedung dari tanah ke
+ * atas dan jadi balok padat yang menutup jalan di bawah viaduk. Fungsi ini
+ * mengembalikan penyaring: true = gedung harus dibuang (diganti model stasiun).
+ */
+export function elevatedCorridorFilter(data, tol = 12) {
+  const samples = [];
+  for (const line of data?.lines ?? []) {
+    if (!line.e || line.t) continue;
+    for (let i = 0; i + 3 < line.p.length; i += 2) {
+      const ax = line.p[i];
+      const az = line.p[i + 1];
+      const bx = line.p[i + 2];
+      const bz = line.p[i + 3];
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
+      for (let k = 0; k <= n; k += 1) samples.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
+    }
+  }
+  if (!samples.length) return () => false;
+  const CELL = 20;
+  const grid = new Map();
+  for (const p of samples) {
+    const key = `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL)}`;
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(p);
+  }
+  const inside = (x, z, ring) => {
+    let hit = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+      const [xi, zi] = ring[i];
+      const [xj, zj] = ring[j];
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) hit = !hit;
+    }
+    return hit;
+  };
+  return (ring) => {
+    let minX = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxZ = -Infinity;
+    let cx = 0;
+    let cz = 0;
+    for (const [x, z] of ring) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+      cx += x;
+      cz += z;
+    }
+    cx /= ring.length;
+    cz /= ring.length;
+    for (let gx = Math.floor((minX - tol) / CELL); gx <= Math.floor((maxX + tol) / CELL); gx += 1) {
+      for (let gz = Math.floor((minZ - tol) / CELL); gz <= Math.floor((maxZ + tol) / CELL); gz += 1) {
+        for (const p of grid.get(`${gx},${gz}`) ?? []) {
+          if (Math.hypot(p[0] - cx, p[1] - cz) < tol) return true;
+          if (p[0] >= minX && p[0] <= maxX && p[1] >= minZ && p[1] <= maxZ && inside(p[0], p[1], ring)) return true;
+        }
+      }
+    }
+    return false;
+  };
+}
+
 function near(a, b, tol) {
   return Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
 }
@@ -305,7 +369,7 @@ class Train {
     this.group = new THREE.Group();
     this.group.name = 'kereta';
     const geometry = carriageGeometry();
-    const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0,  vertexColors: true, flatShading: true });
     this.cars = [];
     for (let i = 0; i < cars; i += 1) {
       const mesh = new THREE.Mesh(geometry, material);
@@ -421,7 +485,7 @@ export function createRail(scene, data, { bounds = null } = {}) {
     const y = run.elevated ? ELEVATED_Y : SURFACE_Y;
     const mesh = new THREE.Mesh(
       railGeometry(run.pts, y, run.elevated),
-      new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0,  vertexColors: true, flatShading: true, side: THREE.DoubleSide }),
     );
     mesh.receiveShadow = true;
     mesh.castShadow = run.elevated;
@@ -456,7 +520,7 @@ export function createRail(scene, data, { bounds = null } = {}) {
   if (pillarSpots.length) {
     const pillars = new THREE.InstancedMesh(
       new THREE.BoxGeometry(2.4, 1, 1.8),
-      new THREE.MeshLambertMaterial({ color: 0xb6b2a8, flatShading: true }),
+      new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0,  color: 0xb6b2a8, flatShading: true }),
       pillarSpots.length,
     );
     const matrix = new THREE.Matrix4();
@@ -478,23 +542,38 @@ export function createRail(scene, data, { bounds = null } = {}) {
     group.add(pillars);
   }
 
+  // Stasiun layang: dua peron samping (rel tetap terbuka di tengah), atap
+  // lengkung, kolom penyangga ke tanah, dan dinding kaca rendah. Jalan di
+  // bawahnya tetap terlihat, tidak lagi tertutup balok padat.
+  const concrete = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0, color: 0xd6d2c8 });
+  const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.35, color: 0x9fb0b8 });
+  const glass = new THREE.MeshStandardMaterial({ roughness: 0.15, metalness: 0.1, color: 0x6f9cb0, transparent: true, opacity: 0.55 });
   for (const spot of stationSpots) {
-    const platform = new THREE.Mesh(
-      new THREE.BoxGeometry(12, 0.9, 112),
-      new THREE.MeshLambertMaterial({ color: 0xd3cec2, flatShading: true }),
-    );
-    platform.position.set(spot.x, spot.y - 0.2, spot.z);
-    platform.rotation.y = spot.angle;
-    const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(15, 0.5, 104),
-      new THREE.MeshLambertMaterial({ color: 0x9fa5a8, flatShading: true }),
-    );
-    roof.position.set(spot.x, spot.y + 4.8, spot.z);
-    roof.rotation.y = spot.angle;
-    roof.castShadow = true;
-    platform.castShadow = true;
-    platform.receiveShadow = true;
-    group.add(platform, roof);
+    const st = new THREE.Group();
+    st.position.set(spot.x, 0, spot.z);
+    st.rotation.y = spot.angle;
+    const add = (geo, mat, x, y, z) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      st.add(m);
+      return m;
+    };
+    const LEN = 110;
+    const deck = spot.y;
+    for (const side of [-1, 1]) {
+      add(new THREE.BoxGeometry(3.4, 1.1, LEN), concrete, side * 5.1, deck - 0.45, 0);
+      add(new THREE.BoxGeometry(0.15, 1.4, LEN - 6), glass, side * 6.75, deck + 0.8, 0);
+      for (let z = -LEN / 2 + 8; z <= LEN / 2 - 8; z += 16) {
+        add(new THREE.BoxGeometry(0.4, 4.6, 0.4), concrete, side * 6.3, deck + 2.3, z);
+        add(new THREE.BoxGeometry(1.3, deck - 1, 1.3), concrete, side * 5.1, (deck - 1) / 2, z);
+      }
+    }
+    const roof = add(new THREE.CylinderGeometry(12, 12, LEN - 4, 24, 1, true, -0.6, 1.2), roofMat, 0, deck - 5.5, 0);
+    roof.rotation.x = -Math.PI / 2;
+    roof.material.side = THREE.DoubleSide;
+    group.add(st);
   }
 
   return {

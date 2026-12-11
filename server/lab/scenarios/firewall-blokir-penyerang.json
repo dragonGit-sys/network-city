@@ -1,0 +1,52 @@
+{
+  "id": "firewall-blokir-penyerang",
+  "title": "Blokir penyerang di edge router",
+  "difficulty": 2,
+  "deadline": 420,
+  "story": "SOC melaporkan brute force SSH dan port scan dari 203.0.113.50. Alamat itu harus masuk address-list bernama blokir. Lalu pasang aturan drop untuk src-address-list=blokir di chain input (melindungi router) dan chain forward (melindungi pelanggan). Router sudah punya aturan 'allow-forward' di chain forward. Aturan drop harus berada SEBELUM aturan itu, kalau tidak lalu lintas penyerang tetap lolos.",
+  "reward": { "money": 600000, "sla": 5 },
+  "penalty": { "money": 200000, "sla": 6 },
+  "baseline": [
+    "/ip firewall filter add chain=forward action=accept comment=allow-forward"
+  ],
+  "checks": [
+    {
+      "id": "list",
+      "label": "203.0.113.50 ada di address-list blokir",
+      "type": "exists",
+      "command": "/ip firewall address-list print terse",
+      "where": { "list": "blokir", "address": "203.0.113.50", "$enabled": true },
+      "hint": "Cek /ip firewall address-list print: list dan address."
+    },
+    {
+      "id": "input-drop",
+      "label": "Chain input: drop src-address-list=blokir",
+      "type": "exists",
+      "command": "/ip firewall filter print terse",
+      "where": { "chain": "input", "action": "drop", "src-address-list": "blokir", "$enabled": true },
+      "hint": "Cek /ip firewall filter print: chain input, action, src-address-list."
+    },
+    {
+      "id": "forward-drop",
+      "label": "Chain forward: drop src-address-list=blokir",
+      "type": "exists",
+      "command": "/ip firewall filter print terse",
+      "where": { "chain": "forward", "action": "drop", "src-address-list": "blokir", "$enabled": true },
+      "hint": "Cek /ip firewall filter print: chain forward, action, src-address-list."
+    },
+    {
+      "id": "order",
+      "label": "Drop forward berada sebelum aturan allow-forward",
+      "type": "before",
+      "command": "/ip firewall filter print terse",
+      "first": { "chain": "forward", "action": "drop", "src-address-list": "blokir" },
+      "second": { "comment": "allow-forward" },
+      "hint": "Firewall dibaca dari atas ke bawah. Lihat nomor urut di /ip firewall filter print dan pindahkan dengan move atau place-before."
+    }
+  ],
+  "hints": [
+    "Mulai dari /ip firewall address-list, lalu dua aturan di /ip firewall filter.",
+    "Aturan baru di chain forward ditaruh di paling bawah, setelah allow-forward. Pakai place-before=<nomor> saat add, atau perintah move.",
+    "Contoh urutan yang benar: drop forward (nomor 0), baru allow-forward (nomor 1)."
+  ]
+}
