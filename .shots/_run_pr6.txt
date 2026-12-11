@@ -1,0 +1,11 @@
+﻿cdp connected
+A false
+t5: {"jw":false,"loading":"loading","ready":"interactive","overlay":""}
+t10: {"jw":false,"loading":"loading","ready":"interactive","overlay":""}
+t15: {"jw":true,"loading":"loading","ready":"complete","overlay":"SIMULATOR JARINGAN ┬╖ KEBAYORAN BARU\n\nJaringan Warga\n\nKamu ya"}
+t20: {"jw":true,"loading":"loading is-done","ready":"complete","overlay":"SIMULATOR JARINGAN ┬╖ KEBAYORAN BARU\n\nJaringan Warga\n\nKamu ya"}
+t25: {"jw":true,"loading":null,"ready":"complete","overlay":"SIMULATOR JARINGAN ┬╖ KEBAYORAN BARU\n\nJaringan Warga\n\nKamu ya"}
+t30: {"jw":true,"loading":null,"ready":"complete","overlay":"SIMULATOR JARINGAN ┬╖ KEBAYORAN BARU\n\nJaringan Warga\n\nKamu ya"}
+t35: {"jw":true,"loading":null,"ready":"complete","overlay":"SIMULATOR JARINGAN ┬╖ KEBAYORAN BARU\n\nJaringan Warga\n\nKamu ya"}
+t40: {"jw":true,"loading":null,"ready":"complete","overlay":"SIMULATOR JARINGAN ┬╖ KEBAYORAN BARU\n\nJaringan Warga\n\nKamu ya"}
+no console errors

@@ -1,0 +1,17 @@
+﻿cdp connected
+open http://localhost:3000/?quality=low
+open http://localhost:3000/?quality=low
+toast: 3
+shot U390-01-small
+rect toasts: {"x":8,"y":409.125,"width":374,"height":226.875,"top":409.125,"right":382,"bottom":636,"left":8}
+rect panel: {"x":8,"y":491.875,"width":374,"height":352.125,"top":491.875,"right":382,"bottom":844,"left":8}
+rect dock: {"x":0,"y":0,"width":0,"height":0,"top":0,"right":0,"bottom":0,"left":0}
+rect queue: {"x":0,"y":0,"width":0,"height":0,"top":0,"right":0,"bottom":0,"left":0}
+rect metrics: {"x":15.84375,"y":8,"width":228.15625,"height":52,"top":8,"right":244,"bottom":60,"left":15.84375}
+shot U390-02-large-panel
+dock large+panel: {"x":0,"y":0,"width":0,"height":0,"top":0,"right":0,"bottom":0,"left":0}
+shot U390-02-large
+rect dock large: {"x":0,"y":0,"width":0,"height":0,"top":0,"right":0,"bottom":0,"left":0}
+shot U390-03-min
+saved: small
+no console errors

@@ -1,0 +1,14 @@
+﻿cdp connected
+t5: {"jw":false,"loading":"loading","ready":"interactive"}
+t10: {"jw":true,"loading":null,"ready":"complete"}
+t15: {"jw":true,"loading":null,"ready":"complete"}
+t20: {"jw":true,"loading":null,"ready":"complete"}
+t25: {"jw":true,"loading":null,"ready":"complete"}
+t30: {"jw":true,"loading":null,"ready":"complete"}
+t35: {"jw":true,"loading":null,"ready":"complete"}
+t40: {"jw":true,"loading":null,"ready":"complete"}
+t45: {"jw":true,"loading":null,"ready":"complete"}
+t50: {"jw":true,"loading":null,"ready":"complete"}
+t55: {"jw":true,"loading":null,"ready":"complete"}
+t60: {"jw":true,"loading":null,"ready":"complete"}
+no console errors

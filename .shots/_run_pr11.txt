@@ -1,0 +1,8 @@
+﻿cdp connected
+plain t5: {"jw":false,"loading":"loading"}
+plain t10: {"jw":false,"loading":"loading"}
+plain t15: {"jw":true,"loading":"loading"}
+plain t20: {"jw":true,"loading":"loading is-done"}
+plain t25: {"jw":true,"loading":null}
+plain t30: {"jw":true,"loading":null}
+no console errors

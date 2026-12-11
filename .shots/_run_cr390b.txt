@@ -1,0 +1,13 @@
+﻿cdp connected
+open http://localhost:3000/?quality=low
+open http://localhost:3000/?quality=low
+shot K390-01-kartu-tim
+tim: ["noc2","security2","lapangan1"]
+shot K390-02-tab-tim
+setelah rekrut: 4
+shot K390-03-rekrut
+shot K390-04-keuangan
+ledger: []
+shot K390-05a-toast-gajian
+shot K390-05-gajian
+no console errors

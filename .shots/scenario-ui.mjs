@@ -1,0 +1,38 @@
+export default async function ({ evaluate, size, shot, open, click, sleep, BASE }) {
+  const W = process.env.W ? Number(process.env.W) : 1280;
+  const H = process.env.H ? Number(process.env.H) : 800;
+  const tag = `U${W}`;
+  await size(W, H, W < 600);
+  await open(`${BASE}?quality=low`);
+  await evaluate(`localStorage.clear(); sessionStorage.clear(); localStorage.setItem('jaringan-warga:advisors-off','1'); true`);
+  await open(`${BASE}?quality=low`);
+  await click('[data-action="start-plain"]');
+  await sleep(1500);
+  await evaluate(`(() => { const j = window.__jw; const t = j.topology; let best = null; for (const id of t.component.ids) { const n = t.graph.nodes[id]; const err = Math.abs(Math.hypot(n.x - t.pop.x, n.z - t.pop.z) - 170); if (!best || err < best.err) best = { n, err }; } j.placeAt('odc', best.n.x, best.n.z); j.handleAction('confirm'); })()`);
+  await sleep(500);
+  await evaluate(`(() => { const j = window.__jw; const g = j.game; for (const id of g.builds) { const n = g.topology.nodes.get(id); if (n?.build) n.build.doneAt = g.elapsed; } })()`);
+  await sleep(800);
+  await evaluate(`(() => { const j = window.__jw; j.setTool('inspect'); j.selectNode(j.topology.odcs[0].id, true); j.buildCable(j.topology.odcs[0].id, 'udara'); j.spawnTicket(j.game, { type: 'rtnet' }); j.drainOutbox(); })()`);
+  await sleep(600);
+  console.log('toast:', await evaluate(`document.querySelectorAll('.toast').length`));
+  await shot(`${tag}-01-small`);
+  console.log('rect toasts:', await evaluate(`JSON.stringify(document.getElementById('toasts').getBoundingClientRect())`));
+  console.log('rect panel:', await evaluate(`JSON.stringify(document.getElementById('panel').getBoundingClientRect())`));
+  console.log('rect dock:', await evaluate(`JSON.stringify(document.getElementById('map-dock').getBoundingClientRect())`));
+  console.log('rect queue:', await evaluate(`JSON.stringify(document.getElementById('queue').getBoundingClientRect())`));
+  console.log('rect metrics:', await evaluate(`JSON.stringify(document.querySelector('.metrics').getBoundingClientRect())`));
+  await evaluate(`document.querySelector('[data-map-size="large"]').click(); true`);
+  await sleep(800);
+  await shot(`${tag}-02-large-panel`);
+  console.log('dock large+panel:', await evaluate(`JSON.stringify(document.getElementById('map-dock').getBoundingClientRect())`));
+  await evaluate(`window.__jw.handleAction('close'); true`);
+  await sleep(800);
+  await shot(`${tag}-02-large`);
+  console.log('rect dock large:', await evaluate(`JSON.stringify(document.getElementById('map-dock').getBoundingClientRect())`));
+  await evaluate(`document.querySelector('[data-map-size="min"]').click(); true`);
+  await sleep(500);
+  await shot(`${tag}-03-min`);
+  await evaluate(`document.querySelector('[data-map-size="small"]').click(); true`);
+  await sleep(500);
+  console.log('saved:', await evaluate(`localStorage.getItem('jaringan-warga:map-size')`));
+}

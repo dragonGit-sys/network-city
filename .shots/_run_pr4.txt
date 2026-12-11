@@ -1,0 +1,12 @@
+﻿cdp connected
+t20: n Baru, Jakarta Fiber sampai ke rumah! Peta asli OSM Kota siap. Selamat bertugas
+modules: 115 res; last advisor/rina-bangga.svg:513, advisor/rina-serius.svg:532, advisor/rina-khawatir.svg:534
+loading: undefined | undefined
+jw: true
+overlay: SIMULATOR JARINGAN ┬╖ KEBAYORAN BARU
+
+Jaringan Warga
+
+Kamu yang pegang RT/RW net di satu kecamatan. Jaringan mulai dari nol: hanya data center di pusat. Lima level, dari gang pertama sampai kota penuh: bangun FTTH, jaga link NOC tetap hidup, dan tahan serangan di SOC. Jaringan dan kasmu terbawa ke le
+title: Jaringan Warga ΓÇö Simulator NOC, SOC & RT/RW Net
+no console errors

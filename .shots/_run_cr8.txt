@@ -1,0 +1,19 @@
+﻿cdp connected
+node : FAIL timeout: 
+Boolean(window.__jw?.game) && 
+(!document.getElementById("loading") 
+|| document.getElementById("loading").
+classList.contains("is-done"))
+At line:1 char:1
++ node .shots/cdp.mjs crew 2>&1 | 
+Out-File -Encoding utf8 .shots/_run_c 
+...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpec 
+   ified: (FAIL timeout: B...ins("is  
+  -done")):String) [], RemoteExcept   
+ ion
+    + FullyQualifiedErrorId : NativeC 
+   ommandError
+ 
+no console errors

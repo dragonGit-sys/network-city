@@ -1,0 +1,13 @@
+﻿cdp connected
+t6: {"jw":false,"loading":"loading","errs":[]}
+t12: {"jw":false,"loading":"loading","errs":[]}
+t18: {"jw":false,"loading":"loading","errs":[]}
+t24: {"jw":false,"loading":"loading is-done","errs":["ce TypeError: Failed to fetch"]}
+t30: {"jw":false,"loading":"loading is-done","errs":["ce TypeError: Failed to fetch"]}
+t36: {"jw":false,"loading":null,"errs":["ce TypeError: Failed to fetch"]}
+t42: {"jw":false,"loading":null,"errs":["ce TypeError: Failed to fetch"]}
+t48: {"jw":false,"loading":null,"errs":["ce TypeError: Failed to fetch"]}
+error TypeError: Failed to fetch
+    at loadCityData (http://localhost:3000/src/world/city.js:5:21)
+    at boot (http://localhost:3000/src/main.js:413:13)
+    at http://localhost:3000/src/main.js:392:1

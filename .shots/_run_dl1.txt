@@ -1,0 +1,37 @@
+﻿cdp connected
+open http://localhost:3000/?quality=low&autostart=1&team=responder
+shot G1280-01-noc-panel
+tombol: Serahkan ke Dimas (Teknisi NOC ΓÿàΓÿà)
+shot G1280-02-noc-berangkat
+status: Dimas sedang menangani menuju lokasi ┬╖ sisa 0:31
+vans: Dimas:Menangani ODP-01
+shot G1280-03-noc-lokasi
+node : FAIL 
+TypeError: Cannot 
+read properties of 
+undefined (reading 
+'id')
+At line:1 char:1
++ node 
+.shots/cdp.mjs 
+delegate 2>&1 | 
+Out-File -Encoding 
+utf8 .shots/_r ...
++ ~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~
+    + CategoryInfo   
+           : NotSpe  
+  cified: (FAIL Ty   
+ peError:... (rea    
+ding 'id'):Strin    
+g) [], RemoteExc    
+eption
+    + FullyQualified 
+   ErrorId : Native  
+  CommandError
+ 
+    at 
+<anonymous>:1:179
+    at 
+<anonymous>:1:186
+no console errors
