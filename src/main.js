@@ -73,6 +73,7 @@ import { getSoundMode, setSoundMode, SOUND_MODES } from './audio/engine.js';
 import { LabClient } from './lab/client.js';
 import { createLabShell } from './lab/shell.js';
 import { installScenarioCommands } from './lab/scenario-commands.js';
+import { guardLayout } from './ui/layout-guard.js';
 import { pointAtRatio } from './world/construction-math.js';
 import { serializeGame, restoreGame, saveSummary, saveProblem } from './state/save.js';
 import {
@@ -275,6 +276,7 @@ const tutorialUi = createTutorialUi({
 
 // Penasihat: Pak Antok (teknik) dan Bu Rina (bisnis) memberi saran saat pemain memeriksa sesuatu.
 const advisor = createAdvisor({ enabled: advisorsEnabled(), onEnabledChange: setAdvisorsEnabled });
+guardLayout();
 
 /** Saran penasihat. Selama tutorial, kartu langkah yang memandu, jadi dialog ini diam. */
 function speak(subject, source = 'click') {

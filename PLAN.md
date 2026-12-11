@@ -186,3 +186,138 @@ Tujuan: tiap kampanye punya karakter sendiri (lokasi data center), pekerjaan dik
 - [x] Task 10: penyatuan: penasihat membahas gajian, pelanggan berhenti, dan wilayah; teks Kontrol dan tutorial diperbarui; dokumentasi.
 Keputusan: wilayah dipilih sekali per kampanye; kru awal gratis agar level lama tidak berubah drastis (Seimbang level 1 = kecepatan sebelum kru ada); gaji ditampilkan bulanan tetapi dipotong saat gajian tiap 5 hari game; penyerahan tiket tidak memakai `game.rng` supaya urutan tiket tetap.
 Di luar (sekarang): penyetelan angka gaji/faktor kecepatan/bonus lewat uji main manusia, animasi kru SOC/konfigurasi di peta (hanya kartu kru dan cincin di data center), kru bergerak di peta untuk semua skill.
+
+## Phase 9: Fondasi visual, ikon, dan komponen (Instrumen NOC)
+
+Tujuan: UI terasa seperti alat kerja operator jaringan, bukan dashboard generik. Warna lebih sedikit tetapi bermakna, ikon satu keluarga, dan hierarki panel jelas. Tidak mengubah layout, gameplay, atau model 3D.
+
+### Keputusan
+
+- **Arah "Instrumen NOC":** grafit netral + teks warm-white. Teal **hanya** untuk status live/jaringan/healthy; amber hanya peringatan; merah gangguan; tombol utama warm-white di atas tinta gelap. Radius 6/10/14. Efek kaca hanya untuk overlay, bukan semua panel.
+- **Ikon custom, bukan unicode.** Satu set SVG inline di `src/ui/icons.js`, grid 24, stroke 1,75, ukuran 16/20/24. Tanpa dependensi baru.
+- **Token dulu, komponen kemudian.** Semua warna pindah ke `:root`; `--line-strong` yang sekarang dipakai tetapi tidak pernah didefinisikan ikut dibenahi.
+- **Bukan redesign.** Layout, alur, teks, dan 3D tidak disentuh. Yang dikerjakan adalah konsolidasi sistem visual.
+- **Dikerjakan sebelum Phase 10** supaya tab Pemasaran dan ikon Humas langsung memakai komponen baru, bukan dibangun dua kali.
+- **Fase polish terpisah (Phase 11)** untuk layar utama setelah fitur stabil, supaya fase ini tetap terukur.
+
+### Palet awal (mudah disetel di `:root`)
+
+- Netral: `--bg #0b0d0e`, `--bg-2 #121416`, `--surface #171a1c`, `--surface-2 #1f2326`, `--surface-3 #2a2f33`.
+- Garis: `--line #31373b`, `--line-strong #454c51`.
+- Teks: `--text #ece8df`, `--muted #a3aaa8`, `--muted-dim #767d7b`.
+- Semantik: `--live #2fd4c4` (hanya live/jaringan/healthy), `--warn #e8a33d` (hanya peringatan), `--danger #f2675f`, `--config #a99bff` (langka).
+- Aksi: tombol utama memakai `--text` sebagai isi dan `--bg` sebagai tinta; tombol sekunder outline. Tidak ada tombol yang memakai warna status.
+- Radius: `--r-sm 6px`, `--r-md 10px`, `--r-lg 14px` (turun dari 8/14/22).
+
+### Bukti masalah sekarang
+
+- **58 pemakaian `var(--accent)`** untuk tombol, fokus, link, badge, border, dan status sekaligus — akar kemontonan.
+- **88 warna hex hardcoded** di 5.124 baris `styles.css`, padahal token sudah ada.
+- **`--line-strong` dipakai 2 kali tetapi tidak didefinisikan** (selalu jatuh ke fallback).
+- **19 `backdrop-filter` dan 125 `border-radius`** dengan perlakuan serupa untuk HUD, modal, dock, dan toast → tidak ada hierarki.
+- **Ikon unicode campur**: `▦ ☺ ₹ ◉ ⊕ ❚❚ ▶ ★` dengan ketebalan, isi, dan grid berbeda.
+- **Dunia 3D hangat, UI dingin cyan** — terasa seperti dua aplikasi berbeda.
+
+### Tasks
+
+- [ ] Task 1: Token pass di `styles.css`: palet baru, `--line-strong`, alias semantik (`--live`, `--warn`, `--danger`), skala radius/elevasi/motion. Ganti hex liar dengan token. Tes: tidak ada hex di luar `:root` (kecuali `rgba` overlay), kontras teks AA.
+- [ ] Task 2: `src/ui/icons.js` berisi ikon SVG inline (grid 24, stroke 1,75): dashboard, pelanggan, pemasukan, monitoring, tim, keuangan, pemasaran, ODC, ODP, tiang, kabel, drop, tiket rtnet/noc/soc/config, jeda/putar, cuaca, kamera, kualitas, suara, blueprint, mata, jam, peringatan, centang, tutup, chevron. Tes: setiap ikon punya `viewBox` dan ukuran konsisten.
+- [ ] Task 3: Ganti ikon unicode di `datacenter.js`, `hud.js`, `dock.js`, `panels.js`, `level-view.js`, dan avatar kru. Bintang penilaian boleh tetap atau jadi SVG; yang wajib adalah ikon fungsional.
+- [ ] Task 4: Komponen dan elevasi: HUD datar, dock solid, modal kaca; seragamkan tombol (primary/secondary/ghost/danger), badge, tab, toast, input, dan state fokus. Hapus perlakuan kaca dari panel yang tidak perlu.
+- [ ] Task 5: Tipografi: Space Grotesk untuk judul/UI, IBM Plex Mono untuk angka, timer, ID, koordinat, dan nilai kas. `font-variant-numeric: tabular-nums` untuk kolom angka.
+- [ ] Task 6: Satu elemen signature ringan — motif garis sinyal/blueprint di layar awal dan empty state saja, bukan di semua panel. Hormati `prefers-reduced-motion`.
+- [ ] Task 7: Verifikasi: kontras AA, fokus keyboard terlihat, 390/1280 px, kualitas rendah, dan screenshot ulang lewat skenario `.shots` yang ada. Perbarui README bila screenshot berubah. `npm test` dan `npm run build` lulus.
+
+### Acceptance
+
+Warna status tidak lagi dipakai sebagai dekorasi: teal hanya muncul untuk live/jaringan/healthy, amber hanya untuk peringatan, merah untuk gangguan. Tidak ada ikon unicode yang tersisa sebagai ikon fungsional; semuanya dari `icons.js`. `--line-strong` terdefinisi dan tidak ada hex liar di luar `:root`. Tiga tingkat elevasi terlihat jelas (HUD, dock, modal). Tampilan 390 dan 1280 px tetap terbaca, kontras AA, dan `prefers-reduced-motion` tetap aman. Tidak ada perubahan layout, alur, atau performa yang berarti.
+
+### Risiko
+
+- Sapuan terlalu luas bisa menimbulkan regresi visual. Mitigasi: token dulu, screenshot pembanding per tahap, jangan ubah layout.
+- Mengganti aksen bisa melemahkan ikatan dengan kabel 3D. Mitigasi: teal tetap dipertahankan, hanya dipersempit ke status jaringan.
+- Set ikon bisa melebar tanpa batas. Mitigasi: batasi ke ikon yang benar-benar dipakai (sekitar 30).
+- UI gelap di atas diorama terang bisa kehilangan kontras di ponsel. Mitigasi: uji 390 px dan tier kualitas rendah.
+
+Di luar (sekarang): restyle model 3D, ilustrasi baru, sound design, animasi sinematik, dan tema terang.
+
+## Phase 10: Pemicu permintaan wilayah dan Humas
+
+Tujuan: pemain bisa **memicu** permintaan di kluster rumah yang sudah tercover, bukan hanya menunggu tiket acak. Bangun ODC/ODP → picu wilayah → tiket lahir di sana. Promosi dijalankan skill kru baru **Humas**, dengan biaya waktu dan gaji, bukan sekadar tombol gratis.
+
+### Keputusan
+
+- **Satuan wilayah = kluster RT** (`AREA_RADIUS` 110 m), bukan 4 wilayah data center. Tidak menyentuh `regions.js`; lapisan wilayah tetap seperti sekarang.
+- **Pemicu menyalurkan tiket, bukan menambah tiket.** Tiket organik sudah tiap 26–40 dtk dengan `TICKET_LIMIT = 3`. Saat pemicu selesai, sistem mengisi `game.marketing.pendingArea` dan memajukan spawn (`nextSpawn = min(nextSpawn, 2)`); `spawnTicket` memakai area itu lalu menghapus `pendingArea`. Laju tiket total kira-kira tetap, yang berubah hanya lokasinya. Ini pola yang sama dengan `firstOdcReady` (`game.js:904`).
+- **Saturasi = cooldown alami.** `pickDemandArea` sudah membuang rumah terpasang dan rumah yang sedang ditangani tiket terbuka. Kluster terkuras setelah dipasang, jadi tidak perlu timer per kluster; pemicu berikutnya wajib memilih kluster lain.
+- **Humas = skill ke-5** dengan gaji mengikuti `LEVEL_SALARY` (Rp 1 / 1,8 / 3 jt per 5 hari). **Satu Humas gratis diberikan di akhir tutorial** (cerita Bu Rina). Paket awal tidak diubah supaya balance Level 1 aman.
+- **Humas punya efek pasif "kesadaran merek"** supaya tidak jadi kursi kosong: naik pelan saat menganggur, memperpendek durasi pemicu dan sedikit menaikkan minat tiket organik. Turun saat pemicu selesai.
+- **Biaya pemicu simbolik** (kas awal Rp 30 jt): yang menjadi trade-off adalah waktu Humas dan gajinya, bukan harga selebaran.
+- **Porsi organik tetap besar** (kira-kira 70% organik / 30% pemicu). Pemicu tidak boleh membuat kota terasa sepenuhnya dikendalikan pemain.
+
+### Alur
+
+1. Bangun ODC → feeder → kluster rumah dalam jangkauan jadi **tercover**.
+2. Buka data center → tab **Pemasaran**: daftar kluster tercover (jumlah rumah, perkiraan minat, sebaran paket) + kesadaran merek + status Humas.
+3. Pilih kluster → **Pemicu**. Humas menganggur terbaik diklaim (`claimCrew('humas', ...)`), biaya keluar, durasi berjalan.
+4. Selesai → `pendingArea` diisi, spawn dimajukan, tiket lahir di kluster itu. Humas bebas lagi; kesadaran merek turun.
+5. Tiket diproses seperti biasa (survei, ODP, drop). Kluster menyusut; perluas ODC/ODP untuk membuka kluster baru.
+
+### Angka awal (mudah disetel di `src/state/marketing.js`)
+
+- `AREA_RADIUS` 110 m, `DAY_SECONDS` 240, `TICKET_LIMIT` 3, tiket organik 26–40 dtk (yang sudah ada).
+- **Pemicu Lv1 Selebaran** — 45 dtk, Rp 250 rb, minat +10%, paket hemat/keluarga.
+- **Pemicu Lv2 Sosmed lokal** — 90 dtk, Rp 750 rb, minat +20%, porsi paket ngebut naik.
+- **Pemicu Lv3 Kampanye** — 120 dtk, Rp 1,5 jt, minat +25%, `need` +1 (tiket lebih gemuk).
+- **Kesadaran merek 0–100** — +10 per hari game saat Humas menganggur (faktor level 1 / 1,5 / 2), −20 tiap pemicu selesai. Efek: durasi pemicu ×(1 − awareness/400) (maksimal −25%) dan minat tiket organik +awareness/12,5 (maksimal +8%).
+- Tanpa Humas bebas: pemicu tetap bisa, tetapi memakai `SOLO_FACTOR` (×1,6 durasi) — sama seperti pekerjaan lain.
+
+### Arsitektur dan titik kode
+
+- **Modul baru `src/state/marketing.js`** (murni, tanpa DOM): kesadaran merek, daftar kluster tercover dari `game.topology`, biaya/durasi per level, `startPemicu`/`finishPemicu`, validasi (tercover, ≥4 rumah tersisa, `TICKET_LIMIT`, Humas bebas).
+- **`src/state/crew.js`**: `SKILLS.humas`, `SKILL_ORDER` (tambahkan di akhir), `crewSnapshot` sudah generik. Ingat: `rollCandidates` memakai `SKILL_ORDER[h % length]`, jadi urutan kandidat untuk seed yang sama ikut bergeser — perbarui tes rekrutmen.
+- **`src/state/game.js`**: `game.marketing` di `createGame`; blok spawn di `stepGame` memakai `pendingArea` lalu menghapusnya; event outbox `marketing`/`pemicu`. `spawnTicket` sudah menerima `opts.area`, tidak perlu diubah bentuknya.
+- **`src/state/citizens.js`**: `makeWishes` menerima opsi saluran (`channel`) yang menggeser `WANT_CHANCE` dan `PLAN_SHARE`; harus bisa digabung dengan `fast` wilayah, bukan saling menimpa.
+- **`src/state/datacenter.js` + `src/ui/datacenter.js`**: `marketingSnapshot` dan tab **Pemasaran** (kesadaran, Humas, kluster, tombol pemicu, riwayat singkat, "Lihat di peta"). Tab mengikuti pola `TABS`/`BUILDERS` yang ada.
+- **`src/main.js`**: aksi pemicu dari tab, kamera ke kluster, dan penanda/lingkaran kluster tercover di peta (opsional, boleh memakai overlay 2D dulu).
+- **`src/state/tutorial.js` + `src/ui/tutorial-content.js`**: langkah `pemicu` setelah `feeder`, sebelum `ticket`. `spawnPracticeRtnet` dipanggil setelah pemicu selesai, bukan di awal langkah. Hadiah Humas gratis saat tutorial selesai (bersama bonus Rp 2 jt). Perbarui materi tutorial dan gambar langkah.
+- **`src/state/save.js`**: tambah `marketing` ke `GAME_FIELDS`; simpanan lama tanpa `marketing` memakai default aman (awareness 0, tanpa pemicu aktif).
+- **`src/state/levels.js`**: tidak berubah. Pemicu tidak mengubah target; hanya memberi kendali lokasi.
+
+### Tasks
+
+- [ ] Task 1: `src/state/marketing.js` + `game.marketing` + default di `createGame`/`save.js`. Tes: kesadaran naik/turun, validasi kluster, biaya/durasi per level, simpan/muat.
+- [ ] Task 2: Humas di `crew.js` (`SKILLS`, `SKILL_ORDER`, snapshot). Tes: kandidat, gaji, `claimCrew`/`freeCrew('humas')`; sesuaikan tes urutan kandidat.
+- [ ] Task 3: Mekanik pemicu di `game.js`/`marketing.js`: klaim Humas, `pendingArea`, spawn memakai area, `nextSpawn` dimajukan, guard `TICKET_LIMIT` dan area jenuh. Tes: tiket lahir di area pilihan, laju total tidak naik, pemicu ditolak saat penuh/tanpa area.
+- [ ] Task 4: `makeWishes` menerima saluran promosi; minat dan sebaran paket bergeser sesuai Lv1/2/3 dan tetap menghormati `fast` wilayah. Tes: sebaran, jaminan `need` tetap terpenuhi.
+- [ ] Task 5: Snapshot `marketingSnapshot` + tab **Pemasaran** di data center (daftar kluster, kesadaran, status Humas, tombol pemicu, riwayat). Tes UI: HTML tiap keadaan, escape, data kosong.
+- [ ] Task 6: Alur UI di `main.js`: pemicu dari tab, "Lihat di peta", penanda kluster tercover, toast hasil. Verifikasi 1280 dan 390 px.
+- [ ] Task 7: Tutorial: langkah `pemicu`, tiket latihan setelah pemicu, hadiah Humas gratis, teks + gambar. Tes: urutan langkah, hadiah hanya sekali, tutorial lama tetap bisa diselesaikan.
+- [ ] Task 8: Penyetelan awal: pastikan pemicu tidak mempercepat target level, porsi organik tetap besar, kesadaran tidak snowball. Perbarui README (bagian kru, tutorial, data center), `docs/` bila perlu, `PLAN.md` status. `npm test` dan `npm run build` lulus.
+
+### Acceptance
+
+Setelah ODC + feeder, tab Pemasaran menampilkan kluster tercover. Menekan pemicu membuat Humas sibuk selama durasi level-nya; setelah selesai, tiket muncul di kluster itu (bukan di tempat acak), dan jumlah tiket terbuka tidak melewati batas. Laju tiket total kira-kira tidak berubah dibanding sebelum fitur. Pemicu ditolak dengan pesan jelas bila kluster jenuh, belum tercover, tiket penuh, atau tidak ada Humas. Humas Lv2/3 lebih cepat dan lebih kuat; kesadaran merek memperpendek pemicu dan sedikit menaikkan minat tiket organik. Tutorial mengajarkan satu pemicu dan memberi satu Humas gratis. Simpanan memuat kembali pemicu yang sedang berjalan, `pendingArea`, dan kesadaran merek; simpanan lama tetap bisa dimuat.
+
+### Risiko
+
+- Menambah `humas` ke `SKILL_ORDER` menggeser kandidat deterministik; tes dan rasa rekrutmen lama berubah. Mitigasi: tes baru + catat di changelog.
+- Kalau pemicu sampai menambah tiket (bukan menyalurkan), target level jadi terlalu mudah. Mitigasi: `pendingArea` + majukan `nextSpawn`, jangan panggil `spawnTicket` tambahan di luar alur spawn normal.
+- Kesadaran merek bisa snowball bila tidak dibatasi. Mitigasi: cap 100, efek maksimal −25% durasi / +8% minat, turun tiap pemicu.
+- Tab Pemasaran menambah kepadatan UI data center. Mitigasi: satu tab ringkas, detail kluster di daftar, bukan peta penuh.
+- Tutorial bertambah satu langkah; onboarding makin panjang. Mitigasi: langkah singkat (pilih kluster → tunggu → tiket), bisa dilewati seperti tutorial sekarang.
+
+Di luar (sekarang): pemicu prospek di area belum tercover (janji pasang dengan risiko reputasi/SLA bila coverage tidak dibangun tepat waktu), animasi 3D penyebaran selebaran, kampanye berdurasi multi-hari, dan Humas yang bergerak di peta.
+
+## Phase 11: Polish identitas dan verifikasi visual
+
+Tujuan: setelah fitur stabil, rapikan layar yang paling dilihat pemain dan kunci tampilannya. Bukan redesign; hanya penyelesaian dari fondasi Phase 9.
+
+- [ ] Audit visual 390/1280 untuk kartu awal, pilih wilayah/tim, tutorial, data center (termasuk Pemasaran), kartu hasil level, dan mode bebas. Perbaiki spacing, perataan, dan teks yang terpotong.
+- [ ] Finalkan satu elemen signature (motif garis sinyal/blueprint) hanya di layar awal dan empty state.
+- [ ] Perbarui screenshot `.shots` dan README; cek kontras AA, fokus keyboard, reduced-motion, dan tier kualitas rendah.
+- [ ] Pastikan tidak ada ikon unicode tersisa dan tiga tingkat elevasi konsisten di semua layar.
+
+Acceptance: seluruh layar utama bersih di 390 dan 1280 px, tidak ada ikon placeholder, screenshot dokumentasi diperbarui, dan tidak ada regresi layout dari Phase 9–10.
+
+Di luar: ilustrasi/foto hasil generator AI, animasi sinematik, tema terang, dan restyle 3D.

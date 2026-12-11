@@ -5122,3 +5122,68 @@ li.dc-more {
 @media (prefers-reduced-motion: reduce) {
   .dc-card, .dc-modal { animation: none; }
 }
+
+/* ---------------------------------------------------------------
+   Anti tumpuk: toast, kartu panduan/saran, dan panel
+   --guide-top / --guide-bottom diisi src/ui/layout-guard.js.
+   --------------------------------------------------------------- */
+
+/* Desktop sempit: celah antara dock dan panel terlalu sempit untuk kartu panduan
+   (teksnya jadi satu kata per baris). Kartu pindah ke bawah, di antara dock dan peta
+   mini, dan panel dipendekkan supaya berhenti di atas kartu itu. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .guide-stack {
+    left: calc(var(--s3) * 2 + 316px);
+    right: calc(var(--s3) * 2 + var(--mapdock-w));
+    transform: none;
+    width: auto;
+  }
+
+  :root[data-guide='on'] .panel {
+    max-height: max(200px, calc(var(--guide-top) - var(--panel-top, 126px) - var(--s3)));
+  }
+
+  /* Toast di celah atas antara antrean (kiri) dan panel (kanan), bukan di tengah layar. */
+  .toasts {
+    left: calc(var(--queue-w) + var(--s3) * 2);
+    right: calc(var(--panel-w) + var(--s3) * 2);
+    width: auto;
+    transform: none;
+  }
+}
+
+@media (min-width: 901px) {
+  /* Paling banyak tiga toast; yang lama tersembunyi supaya kolomnya tidak turun ke kartu panduan. */
+  .toasts > .toast:nth-last-child(n + 4) {
+    display: none;
+  }
+}
+
+/* Ponsel: kartu panduan ada di bawah bar atas dan panel jadi lembar bawah. Toast
+   ditaruh tepat di bawah kartu panduan (atau bar atas bila tidak ada kartu), jadi tidak
+   menimpa kartu maupun panel. Hanya dua toast terakhir yang tampil. */
+@media (max-width: 900px) {
+  .toasts {
+    top: calc(var(--topbar-h) + var(--s2));
+    bottom: auto;
+    flex-direction: column;
+  }
+
+  :root[data-guide='on'] .toasts {
+    top: calc(var(--guide-bottom) + var(--s2));
+  }
+
+  .toasts > .toast:nth-last-child(n + 3) {
+    display: none;
+  }
+
+  .toasts .toast {
+    padding: var(--s2) var(--s3);
+  }
+
+  /* Lembar bawah tidak boleh naik sampai menutupi kartu panduan dan toast di bawahnya. */
+  :root[data-guide='on'] .panel {
+    /* 150px = dua toast ringkas + jarak. */
+    max-height: min(62vh, max(220px, calc(100vh - var(--guide-bottom) - 150px)));
+  }
+}
