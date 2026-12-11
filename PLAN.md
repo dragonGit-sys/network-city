@@ -278,7 +278,7 @@ Tujuan: pemain bisa **memicu** permintaan di kluster rumah yang sudah tercover, 
 - **`src/state/crew.js`**: `SKILLS.humas`, `SKILL_ORDER` (tambahkan di akhir), `crewSnapshot` sudah generik. Ingat: `rollCandidates` memakai `SKILL_ORDER[h % length]`, jadi urutan kandidat untuk seed yang sama ikut bergeser — perbarui tes rekrutmen.
 - **`src/state/game.js`**: `game.marketing` di `createGame`; blok spawn di `stepGame` memakai `pendingArea` lalu menghapusnya; event outbox `marketing`/`pemicu`. `spawnTicket` sudah menerima `opts.area`, tidak perlu diubah bentuknya.
 - **`src/state/citizens.js`**: `makeWishes` menerima opsi saluran (`channel`) yang menggeser `WANT_CHANCE` dan `PLAN_SHARE`; harus bisa digabung dengan `fast` wilayah, bukan saling menimpa.
-- **`src/state/datacenter.js` + `src/ui/datacenter.js`**: `marketingSnapshot` dan tab **Pemasaran** (kesadaran, Humas, kluster, tombol pemicu, riwayat singkat, "Lihat di peta"). Tab mengikuti pola `TABS`/`BUILDERS` yang ada.
+- **`src/state/datacenter.js` + `src/ui/datacenter.js`**: `marketingSnapshot` dan tab **Pemasaran** (kesadaran, Humas, kluster, tombol pemicu, riwayat singkat, "Lihat di peta"). Tab mengikuti pola `TABS`/`BUILDERS` yang ada. Snapshot kluster sudah membawa `sector` dan `locked` (default semua terbuka) supaya update ekspansi nanti tinggal mengisi.
 - **`src/main.js`**: aksi pemicu dari tab, kamera ke kluster, dan penanda/lingkaran kluster tercover di peta (opsional, boleh memakai overlay 2D dulu).
 - **`src/state/tutorial.js` + `src/ui/tutorial-content.js`**: langkah `pemicu` setelah `feeder`, sebelum `ticket`. `spawnPracticeRtnet` dipanggil setelah pemicu selesai, bukan di awal langkah. Hadiah Humas gratis saat tutorial selesai (bersama bonus Rp 2 jt). Perbarui materi tutorial dan gambar langkah.
 - **`src/state/save.js`**: tambah `marketing` ke `GAME_FIELDS`; simpanan lama tanpa `marketing` memakai default aman (awareness 0, tanpa pemicu aktif).
@@ -309,7 +309,55 @@ Setelah ODC + feeder, tab Pemasaran menampilkan kluster tercover. Menekan pemicu
 
 Di luar (sekarang): pemicu prospek di area belum tercover (janji pasang dengan risiko reputasi/SLA bila coverage tidak dibangun tepat waktu), animasi 3D penyebaran selebaran, kampanye berdurasi multi-hari, dan Humas yang bergerak di peta.
 
-## Phase 11: Polish identitas dan verifikasi visual
+## Phase 11: Tutup awan dan batas pandang (sekarang)
+
+Tujuan: peta tidak terlihat terlalu lebar saat playtest kampanye. Ini **hanya batas visual**: area di luar Zona Inti ditutup awan, kamera dan minimap dibatasi. Tidak ada ekspansi, rumah baru, atau perubahan simpanan/balance.
+
+### Keputusan
+
+- **Hanya visual.** Tidak menyentuh `topology.js`, `SERVICE_RADIUS`, daftar rumah, tiket, atau simpanan. Data playtest tetap sah.
+- **Radius tampil `VIEW_RADIUS = 1250`** (sedikit di luar Inti 1.150 supaya tepi tidak terasa sempit). Bisa diatur lewat `?fogRadius=`.
+- **Cloud sea**: bidang besar di ketinggian ±170 m dengan lubang transparan di dalam radius dan noise di luar. Dari kamera default (elevasi 0,9) awan menutup kota luar dan tanah kosong.
+- **Batas kamera**: target pan di-clamp ke lingkaran `VIEW_RADIUS`, bukan kotak ±2.400 yang sekarang. `MAX_DIST` tidak diubah.
+- **Minimap**: area di luar radius digambar gelap/berawan; `view` tidak perlu diperlebar.
+- **Tanpa gameplay gate.** Rumah di luar 1.150 memang sudah tidak ada, jadi tidak ada yang perlu diblokir.
+- **`?fog=0`** mematikan awan untuk screenshot/tes. `quality=low` atau `prefers-reduced-motion`: noise statis.
+
+### Visual
+
+- Shader: `d = length(world.xz)`, `edge = smoothstep(R - 60, R + 80, d)`, alpha = `edge × cloudNoise` (dua lapis fbm), warna mengikuti langit/waktu. Plane 12 × 12 km, `transparent`, `depthWrite: false`.
+- Tambahkan haze horizon tipis supaya tepi plane tidak terlihat sebagai garis lurus.
+- Minimap: clip lingkaran + isi luar dengan pola awan gelap dan outline tipis.
+- Kamera rendah (elevasi 0,34) diuji khusus; kalau awan datar belum menutup, tambah dinding awan rendah di radius yang sama.
+
+### Titik kode
+
+- **Baru** `src/world/fog.js`: cloud sea shader, `update()`, `setEnabled()`, `dispose()`.
+- **`src/main.js`**: pasang ke scene, update tiap frame, parameter `?fog=0` dan `?fogRadius=`.
+- **`src/render/scene.js`**: clamp target ke lingkaran (`setBounds` atau opsi konstruktor).
+- **`src/ui/minimap.js`**: mask luar radius.
+
+### Tasks
+
+- [ ] Task 1: `src/world/fog.js` + shader + kualitas/reduced-motion.
+- [ ] Task 2: pasang di `main.js`, update loop, parameter URL.
+- [ ] Task 3: clamp target kamera ke lingkaran radius.
+- [ ] Task 4: mask minimap.
+- [ ] Task 5: verifikasi 390/1280, elevasi minimum, kualitas rendah, `?fog=0`; screenshot `.shots`; `npm test` dan `npm run build`.
+
+### Acceptance
+
+Tampilan default hanya memperlihatkan Zona Inti; di luar radius tertutup awan. Kamera tidak bisa digeser jauh ke area kosong. Minimap ikut ter-mask. `?fog=0` mengembalikan tampilan lama. Tidak ada perubahan pada simpanan, tiket, rumah, atau balance. FPS tidak turun berarti.
+
+### Risiko
+
+- Bidang awan datar tidak menutup saat kamera sangat rendah. Mitigasi: uji elevasi 0,34; tambah dinding awan rendah bila perlu.
+- Plane besar bisa terlihat sebagai garis horizon. Mitigasi: ukuran, ketinggian, dan haze.
+- Biaya fragment shader di perangkat lemah. Mitigasi: tier rendah memakai noise statis dan satu lapis.
+
+Di luar (sekarang): ekspansi distrik dan gameplay gating — lihat bagian **Update berikutnya**.
+
+## Phase 12: Polish identitas dan verifikasi visual
 
 Tujuan: setelah fitur stabil, rapikan layar yang paling dilihat pemain dan kunci tampilannya. Bukan redesign; hanya penyelesaian dari fondasi Phase 9.
 
@@ -318,6 +366,89 @@ Tujuan: setelah fitur stabil, rapikan layar yang paling dilihat pemain dan kunci
 - [ ] Perbarui screenshot `.shots` dan README; cek kontras AA, fokus keyboard, reduced-motion, dan tier kualitas rendah.
 - [ ] Pastikan tidak ada ikon unicode tersisa dan tiga tingkat elevasi konsisten di semua layar.
 
-Acceptance: seluruh layar utama bersih di 390 dan 1280 px, tidak ada ikon placeholder, screenshot dokumentasi diperbarui, dan tidak ada regresi layout dari Phase 9–10.
+Acceptance: seluruh layar utama bersih di 390 dan 1280 px, tidak ada ikon placeholder, screenshot dokumentasi diperbarui, dan tidak ada regresi layout dari Phase 9–11.
 
 Di luar: ilustrasi/foto hasil generator AI, animasi sinematik, tema terang, dan restyle 3D.
+
+## Update berikutnya: Ekspansi distrik (belum dijadwalkan)
+
+Tujuan: kota yang luas dipakai bertahap. Pemain mulai di **Zona Inti**; distrik di luar tertutup awan dan tidak bisa dipakai sampai diekspansi. Ekspansi membuka rumah, permintaan, dan jalur kabel baru, lalu awan terbuka dengan animasi. Fondasi cloud sea dari Phase 11 dipakai ulang; yang ditambahkan di sini adalah sektor, gating gameplay, dan pembukaan awan per distrik.
+
+### Konsep
+
+- **Zona Inti = radius 1.150 m dari pusat** (`SERVICE_RADIUS` sekarang), sekitar 3.815 rumah. Terbuka sejak awal supaya tutorial, level, dan simpanan lama tidak berubah.
+- **4 distrik luar** di ring 1.150–1.700 m, dibagi kuadran: Timur Laut, Barat Laut, Tenggara, Barat Daya. Masing-masing sekitar 436–752 rumah (total ±2.322). Ini **bukan kecamatan baru**: keempatnya adalah sudut ekstrak Kebayoran Baru yang sama (gedung hanya sampai x ±1.300, z −1.167..1.107). Jalan panjang dari OSM bisa keluar bbox sampai z≈2.783, jadi peta terlihat lebih luas daripada area gedung. Tanah kosong di luar ekstrak tetap di bawah awan; tidak ada gedung baru.
+- **Awan menutup distrik terkunci**: bangunan diredupkan/disembunyikan, picking dimatikan, tiket/pemicu/ODC/ODP/drop tidak boleh masuk. Setelah ekspansi, awan membuka sekitar 2,5 dtk dengan tepi noise; minimap ikut bersih.
+- **Ekspansi = izin + survei, bukan membangun kabel.** Humas (Phase 10) disurvei 60–105 dtk. Setelah selesai distrik terbuka, lalu pemain membangun ODC/ODP seperti biasa. Tanpa Humas bebas, boleh solo dengan `SOLO_FACTOR` (×1,6).
+- **Urutan bebas.** Syarat naik: jumlah pelanggan + kas + waktu Humas. Ekspansi tidak wajib untuk menang level (target lama tetap tercapai di Inti), tetapi memberi ruang tumbuh, ARPU, dan bahan mode bebas.
+- **Sektor bersifat geografis**, bukan radial dari data center. Memindahkan POP antar-wilayah tidak mengubah distrik yang sudah terbuka.
+
+### Angka awal (di `src/state/expansion.js`)
+
+| Distrik | Kuadran | Rumah | Biaya | Syarat pelanggan | Survei |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Inti | r ≤ 1.150 | ±3.815 | — | — | — |
+| Timur Laut | x > 0, z ≤ 0 | 579 | Rp 3 jt | 10 | 60 dtk |
+| Barat Laut | x ≤ 0, z ≤ 0 | 436 | Rp 4 jt | 18 | 75 dtk |
+| Tenggara | x > 0, z > 0 | 555 | Rp 5 jt | 28 | 90 dtk |
+| Barat Daya | x ≤ 0, z > 0 | 752 | Rp 6 jt | 40 | 105 dtk |
+
+- `CORE_RADIUS = 1150`, `MAX_RADIUS = 1700`. Rumah = gedung dengan `area` 42–2.000 dan `height` ≤ 30, sama seperti filter sekarang.
+- Biaya bersifat simbolik; gate sebenarnya adalah jumlah pelanggan dan waktu Humas. Semua angka mudah disetel.
+
+### Visual dan teknis
+
+- **Masker sektor analitik di shader**: `r = length(world.xz)` + kuadran + uniform `uUnlock[i]` dan `uReveal[i]` (0–1). Tidak perlu tekstur; minimap memakai fungsi murni yang sama, `sectorAt(x, z)`.
+- **Cloud plane** di ketinggian ±180 m: dua lapis fbm, alpha hanya di sektor terkunci, drift pelan. `quality=low` atau `prefers-reduced-motion`: statis, tanpa drift. Parameter `?fog=0` mematikan awan untuk screenshot dan tes.
+- **Bangunan terkunci**: material kota di-`onBeforeCompile`; fragmen di sektor terkunci diblend ke warna kabut atau di-`discard` (pilih yang paling murah, uji FPS). Pohon dan tiang di bawah awan boleh tetap; jalan diredupkan.
+- **Picking**: `main.js` menolak rumah/tiang/lahan di sektor terkunci. `housesNear` untuk pemasangan ODP dan drop difilter. `bubbles.js` tidak menggambar balon di sektor terkunci.
+- **Minimap**: `view` diperlebar sampai `MAX_RADIUS`. Sekarang dipotong ke ±1.500/±1.300, jadi distrik selatan akan terpotong bila tidak diperbaiki. Sektor terkunci digambar gelap/berawan.
+- **Kamera**: batas lingkaran Phase 11 dilebarkan mengikuti total radius distrik yang sudah terbuka, jadi pemain bisa menjelajah ke distrik baru tanpa membuka seluruh peta.
+
+### Integrasi
+
+- **Phase 10**: `marketingSnapshot` dan daftar kluster sudah membawa `sector`/`locked`; pemicu hanya menawarkan kluster di sektor terbuka. Saat Phase 10 selesai semua masih terbuka, jadi update ekspansi nanti tinggal mengisi.
+- **Topologi**: `SERVICE_RADIUS` menjadi `CORE_RADIUS`; pool rumah memakai `MAX_RADIUS`. Tiap rumah mendapat `sector`. Simpanan lama dianggap `unlocked = ['inti']` sehingga perilakunya sama seperti sekarang. `recomputeCoverage` dan statistik hanya menghitung rumah terbuka.
+- **Simpanan/level**: `game.expansion = { unlocked, job }` masuk `GAME_FIELDS` dan `levelSnapshot`; ulangi level mengembalikan status ekspansi. Mode bebas dan tantangan ikut.
+- **Wilayah data center** (`regions.js`) tidak berubah: pindah POP tidak mengubah sektor.
+- **Tutorial**: tidak menambah langkah. Setelah tutorial, Bu Rina memberi dialog sekali saat pelanggan sudah cukup untuk ekspansi pertama.
+- **Parameter uji**: `?expansion=all|none`, `?fog=0`, `?district=tl` untuk memulai dengan distrik tertentu.
+
+### Titik kode
+
+- **Baru**: `src/state/expansion.js` (daftar distrik, `sectorAt`, syarat, `startExpansion`/`finishExpansion`), `src/world/fog.js` (cloud plane + shader + reveal), `src/ui/expansion.js` (kartu peta dan status).
+- **`src/state/topology.js`**: pool sampai `MAX_RADIUS`, `sector` per rumah.
+- **`src/state/game.js`**: gate spawn dan pemicu, `expansion` di `createGame`, event outbox `expansion`.
+- **`src/state/build.js`**: tolak ODC/ODP/tiang/kabel/drop di sektor terkunci; `recomputeCoverage` hanya rumah terbuka.
+- **`src/state/bubbles.js`**: lewati sektor terkunci.
+- **`src/ui/minimap.js`**: view, fog, dan outline distrik.
+- **`src/main.js`**: cloud view, aksi ekspansi, picking gate, kamera, parameter URL.
+- **`src/state/save.js`**: field `expansion`.
+- **`src/ui/datacenter.js`**: kartu "Distrik terbuka x/5" + progres (tanpa tab baru, supaya data center tidak makin padat).
+- **`src/ui/advisor-lines.js`** dan `src/ui/tutorial-content.js`: dialog Bu Rina sekali.
+
+### Tasks
+
+- [ ] Task 1: `src/state/expansion.js` + `sectorAt` + syarat. Tes: pembagian rumah deterministik, batas kuadran/radius, simpanan lama default Inti.
+- [ ] Task 2: `topology.js` pool sampai `MAX_RADIUS` + `sector` per rumah; perbarui tes yang menganggap 3.815 rumah dan pastikan perilaku Inti identik.
+- [ ] Task 3: Gate: spawn/pemicu, ODC/ODP/tiang/kabel/drop, coverage, bubbles, picking. Tes: tidak ada yang bisa dipasang/dipicu di sektor terkunci, tiket tidak pernah menyasar rumah terkunci.
+- [ ] Task 4: `game.expansion` + save/restore + `levelSnapshot` + kampanye/mode bebas/tantangan. Tes: simpanan lama, ulangi level, salinan tantangan.
+- [ ] Task 5: Cloud shader + peredupan bangunan + animasi reveal + tier rendah/`prefers-reduced-motion` + `?fog=0`. Uji FPS sebelum/sesudah.
+- [ ] Task 6: Minimap (view, fog, outline) + kartu ekspansi di peta (syarat, tombol, progres survei Humas) + toast/dialog Bu Rina.
+- [ ] Task 7: Kartu status "Distrik terbuka x/5" di dashboard data center dan alasan tombol dinonaktifkan.
+- [ ] Task 8: Penyetelan + verifikasi browser 390/1280, kualitas rendah, screenshot `.shots`, README/PLAN. `npm test` dan `npm run build` lulus.
+
+### Acceptance
+
+Saat mulai, hanya Zona Inti yang terlihat dan bisa dipakai; di luar itu awan, tidak bisa diklik, tidak ada tiket/pemicu/ODP. Menekan ekspansi menampilkan syarat; Humas sibuk selama durasi; setelah selesai awan membuka ±2,5 dtk, minimap bersih, rumah baru menjadi calon pelanggan dan bisa dibangun. Simpanan lama tetap hanya membuka Inti dan berperilaku sama seperti sebelum fitur. Ulangi level mengembalikan status ekspansi; kampanye membawanya antar-level. Pemicu dan Pemasaran hanya menampilkan kluster di distrik terbuka. Tampilan 390/1280, kualitas rendah, dan reduced-motion tetap terbaca; FPS tidak turun lebih dari sekitar 10%.
+
+### Risiko
+
+- Memperbesar pool rumah bisa menggeser balance dan tes lama. Mitigasi: default Inti, gate yang ketat, tes baru, dan target level tidak diubah.
+- Masker shader dan picking bisa tidak sinkron dengan geometri gabungan. Mitigasi: gate di JS jadi sumber kebenaran; shader hanya visual.
+- Cloud plane bisa menutupi kamera, demo, atau screenshot. Mitigasi: `?fog=0` dan tier kualitas.
+- Minimap sekarang memotong distrik selatan. Mitigasi: view diperlebar dan diuji 390/1280.
+- Ekspansi bisa diabaikan pemain. Mitigasi: dialog Bu Rina, bonus ruang/ARPU, dan rekor mode bebas; target level tidak dipaksa naik dulu.
+- Nama bentrok dengan 4 "wilayah data center". Mitigasi: pakai istilah **Distrik** + arah mata angin, bukan "wilayah".
+
+Di luar (sekarang): membangkitkan gedung baru di tanah kosong, ekspansi antar-kota, jalan baru, menaikkan target level agar ekspansi wajib, dan memperluas BBOX OSM ke kecamatan tetangga (perlu fetch ulang `city.json` dan mengubah `cityFingerprint` simpanan).
