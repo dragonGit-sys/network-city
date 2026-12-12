@@ -538,7 +538,7 @@ Saat mulai, hanya Zona Inti yang terlihat dan bisa dipakai; di luar itu awan, ti
 
 Di luar (sekarang): membangkitkan gedung baru di tanah kosong, ekspansi antar-kota, jalan baru, menaikkan target level agar ekspansi wajib, dan memperluas BBOX OSM ke kecamatan tetangga (perlu fetch ulang `city.json` dan mengubah `cityFingerprint` simpanan).
 
-## Phase 9 (rencana): Shop, bottom bar tiga tombol, antrean bisa diminimalkan, menara SUTET
+## Phase 14 (rencana): Shop, bottom bar tiga tombol, antrean bisa diminimalkan, menara SUTET
 Status: BELUM DIKERJAKAN. Ini rencana yang sudah disetujui; semua kotak masih kosong.
 
 Tujuan: bottom bar tidak lagi menampung semua alat. Alat bangun, kabel, dan perangkat masa depan pindah ke Shop supaya hardware/software baru cukup menambah data katalog, tanpa menata ulang bottom bar. Antrean tiket bisa dikecilkan agar tidak menutupi peta.
