@@ -220,13 +220,13 @@ Tujuan: UI terasa seperti alat kerja operator jaringan, bukan dashboard generik.
 
 ### Tasks
 
-- [ ] Task 1: Token pass di `styles.css`: palet baru, `--line-strong`, alias semantik (`--live`, `--warn`, `--danger`), skala radius/elevasi/motion. Ganti hex liar dengan token. Tes: tidak ada hex di luar `:root` (kecuali `rgba` overlay), kontras teks AA.
-- [ ] Task 2: `src/ui/icons.js` berisi ikon SVG inline (grid 24, stroke 1,75): dashboard, pelanggan, pemasukan, monitoring, tim, keuangan, pemasaran, ODC, ODP, tiang, kabel, drop, tiket rtnet/noc/soc/config, jeda/putar, cuaca, kamera, kualitas, suara, blueprint, mata, jam, peringatan, centang, tutup, chevron. Tes: setiap ikon punya `viewBox` dan ukuran konsisten.
-- [ ] Task 3: Ganti ikon unicode di `datacenter.js`, `hud.js`, `dock.js`, `panels.js`, `level-view.js`, dan avatar kru. Bintang penilaian boleh tetap atau jadi SVG; yang wajib adalah ikon fungsional.
-- [ ] Task 4: Komponen dan elevasi: HUD datar, dock solid, modal kaca; seragamkan tombol (primary/secondary/ghost/danger), badge, tab, toast, input, dan state fokus. Hapus perlakuan kaca dari panel yang tidak perlu.
-- [ ] Task 5: Tipografi: Space Grotesk untuk judul/UI, IBM Plex Mono untuk angka, timer, ID, koordinat, dan nilai kas. `font-variant-numeric: tabular-nums` untuk kolom angka.
-- [ ] Task 6: Satu elemen signature ringan — motif garis sinyal/blueprint di layar awal dan empty state saja, bukan di semua panel. Hormati `prefers-reduced-motion`.
-- [ ] Task 7: Verifikasi: kontras AA, fokus keyboard terlihat, 390/1280 px, kualitas rendah, dan screenshot ulang lewat skenario `.shots` yang ada. Perbarui README bila screenshot berubah. `npm test` dan `npm run build` lulus.
+- [x] Task 1: Token pass di `styles.css`: palet baru, `--line-strong`, alias semantik (`--live`, `--warn`, `--danger`), skala radius/elevasi/motion. Ganti hex liar dengan token. Tes: tidak ada hex di luar `:root` (kecuali `rgba` overlay), kontras teks AA.
+- [x] Task 2: `src/ui/icons.js` berisi ikon SVG inline (grid 24, stroke 1,75): dashboard, pelanggan, pemasukan, monitoring, tim, keuangan, pemasaran, ODC, ODP, tiang, kabel, drop, tiket rtnet/noc/soc/config, jeda/putar, cuaca, kamera, kualitas, suara, blueprint, mata, jam, peringatan, centang, tutup, chevron. Tes: setiap ikon punya `viewBox` dan ukuran konsisten.
+- [x] Task 3: Ganti ikon unicode di `datacenter.js`, `hud.js`, `dock.js`, `panels.js`, `level-view.js`, dan avatar kru. Bintang penilaian boleh tetap atau jadi SVG; yang wajib adalah ikon fungsional.
+- [x] Task 4: Komponen dan elevasi: HUD datar, dock solid, modal kaca; seragamkan tombol (primary/secondary/ghost/danger), badge, tab, toast, input, dan state fokus. Hapus perlakuan kaca dari panel yang tidak perlu.
+- [x] Task 5: Tipografi: Space Grotesk untuk judul/UI, IBM Plex Mono untuk angka, timer, ID, koordinat, dan nilai kas. `font-variant-numeric: tabular-nums` untuk kolom angka.
+- [x] Task 6: Satu elemen signature ringan — motif garis sinyal/blueprint di layar awal dan empty state saja, bukan di semua panel. Hormati `prefers-reduced-motion`.
+- [x] Task 7: Verifikasi: kontras AA, fokus keyboard terlihat, 390/1280 px, kualitas rendah, dan screenshot ulang lewat skenario `.shots` yang ada. Perbarui README bila screenshot berubah. `npm test` dan `npm run build` lulus.
 
 ### Acceptance
 
@@ -286,14 +286,14 @@ Tujuan: pemain bisa **memicu** permintaan di kluster rumah yang sudah tercover, 
 
 ### Tasks
 
-- [ ] Task 1: `src/state/marketing.js` + `game.marketing` + default di `createGame`/`save.js`. Tes: kesadaran naik/turun, validasi kluster, biaya/durasi per level, simpan/muat.
-- [ ] Task 2: Humas di `crew.js` (`SKILLS`, `SKILL_ORDER`, snapshot). Tes: kandidat, gaji, `claimCrew`/`freeCrew('humas')`; sesuaikan tes urutan kandidat.
-- [ ] Task 3: Mekanik pemicu di `game.js`/`marketing.js`: klaim Humas, `pendingArea`, spawn memakai area, `nextSpawn` dimajukan, guard `TICKET_LIMIT` dan area jenuh. Tes: tiket lahir di area pilihan, laju total tidak naik, pemicu ditolak saat penuh/tanpa area.
-- [ ] Task 4: `makeWishes` menerima saluran promosi; minat dan sebaran paket bergeser sesuai Lv1/2/3 dan tetap menghormati `fast` wilayah. Tes: sebaran, jaminan `need` tetap terpenuhi.
-- [ ] Task 5: Snapshot `marketingSnapshot` + tab **Pemasaran** di data center (daftar kluster, kesadaran, status Humas, tombol pemicu, riwayat). Tes UI: HTML tiap keadaan, escape, data kosong.
-- [ ] Task 6: Alur UI di `main.js`: pemicu dari tab, "Lihat di peta", penanda kluster tercover, toast hasil. Verifikasi 1280 dan 390 px.
-- [ ] Task 7: Tutorial: langkah `pemicu`, tiket latihan setelah pemicu, hadiah Humas gratis, teks + gambar. Tes: urutan langkah, hadiah hanya sekali, tutorial lama tetap bisa diselesaikan.
-- [ ] Task 8: Penyetelan awal: pastikan pemicu tidak mempercepat target level, porsi organik tetap besar, kesadaran tidak snowball. Perbarui README (bagian kru, tutorial, data center), `docs/` bila perlu, `PLAN.md` status. `npm test` dan `npm run build` lulus.
+- [x] Task 1: `src/state/marketing.js` + `game.marketing` + default di `createGame`/`save.js`. Tes: kesadaran naik/turun, validasi kluster, biaya/durasi per level, simpan/muat.
+- [x] Task 2: Humas di `crew.js` (`SKILLS`, `SKILL_ORDER`, snapshot). Tes: kandidat, gaji, `claimCrew`/`freeCrew('humas')`; sesuaikan tes urutan kandidat.
+- [x] Task 3: Mekanik pemicu di `game.js`/`marketing.js`: klaim Humas, `pendingArea`, spawn memakai area, `nextSpawn` dimajukan, guard `TICKET_LIMIT` dan area jenuh. Tes: tiket lahir di area pilihan, laju total tidak naik, pemicu ditolak saat penuh/tanpa area.
+- [x] Task 4: `makeWishes` menerima saluran promosi; minat dan sebaran paket bergeser sesuai Lv1/2/3 dan tetap menghormati `fast` wilayah. Tes: sebaran, jaminan `need` tetap terpenuhi.
+- [x] Task 5: Snapshot `marketingSnapshot` + tab **Pemasaran** di data center (daftar kluster, kesadaran, status Humas, tombol pemicu, riwayat). Tes UI: HTML tiap keadaan, escape, data kosong.
+- [x] Task 6: Alur UI di `main.js`: pemicu dari tab, "Lihat di peta" (kamera terbang + ODP disorot; tanpa penanda 2D terpisah), toast hasil. Verifikasi 1280 dan 390 px.
+- [x] Task 7: Tutorial: langkah `pemicu` (bisa dilewati), tiket latihan setelah langkah pemicu, hadiah Humas gratis sekali, teks panduan. Tes: urutan langkah, hadiah hanya sekali, tutorial lama tetap bisa diselesaikan.
+- [x] Task 8: Penyetelan awal: pemicu tidak mempercepat target level (tiket tetap dibatasi `TICKET_LIMIT`), kesadaran dibatasi 100 dengan efek maksimal. README dan `PLAN.md` diperbarui. `npm test` dan `npm run build` lulus.
 
 ### Acceptance
 
@@ -339,11 +339,11 @@ Tujuan: peta tidak terlihat terlalu lebar saat playtest kampanye. Ini **hanya ba
 
 ### Tasks
 
-- [ ] Task 1: `src/world/fog.js` + shader + kualitas/reduced-motion.
-- [ ] Task 2: pasang di `main.js`, update loop, parameter URL.
-- [ ] Task 3: clamp target kamera ke lingkaran radius.
-- [ ] Task 4: mask minimap.
-- [ ] Task 5: verifikasi 390/1280, elevasi minimum, kualitas rendah, `?fog=0`; screenshot `.shots`; `npm test` dan `npm run build`.
+- [x] Task 1: `src/world/fog.js` + shader + kualitas/reduced-motion.
+- [x] Task 2: pasang di `main.js`, update loop, parameter URL.
+- [x] Task 3: clamp target kamera ke lingkaran radius.
+- [x] Task 4: mask minimap.
+- [x] Task 5: verifikasi 390/1280, elevasi minimum, kualitas rendah, `?fog=0`; screenshot `.shots`; `npm test` dan `npm run build`.
 
 ### Acceptance
 
@@ -361,10 +361,10 @@ Di luar (sekarang): ekspansi distrik dan gameplay gating — lihat bagian **Upda
 
 Tujuan: setelah fitur stabil, rapikan layar yang paling dilihat pemain dan kunci tampilannya. Bukan redesign; hanya penyelesaian dari fondasi Phase 9.
 
-- [ ] Audit visual 390/1280 untuk kartu awal, pilih wilayah/tim, tutorial, data center (termasuk Pemasaran), kartu hasil level, dan mode bebas. Perbaiki spacing, perataan, dan teks yang terpotong.
-- [ ] Finalkan satu elemen signature (motif garis sinyal/blueprint) hanya di layar awal dan empty state.
+- [x] Audit visual 390/1280 untuk kartu awal, pilih wilayah/tim, tutorial, data center (termasuk Pemasaran), kartu hasil level, dan mode bebas. Perbaiki spacing, perataan, dan teks yang terpotong.
+- [x] Finalkan satu elemen signature (motif garis sinyal/blueprint) hanya di layar awal dan empty state.
 - [ ] Perbarui screenshot `.shots` dan README; cek kontras AA, fokus keyboard, reduced-motion, dan tier kualitas rendah.
-- [ ] Pastikan tidak ada ikon unicode tersisa dan tiga tingkat elevasi konsisten di semua layar.
+- [x] Pastikan tidak ada ikon unicode tersisa dan tiga tingkat elevasi konsisten di semua layar.
 
 Acceptance: seluruh layar utama bersih di 390 dan 1280 px, tidak ada ikon placeholder, screenshot dokumentasi diperbarui, dan tidak ada regresi layout dari Phase 9–11.
 

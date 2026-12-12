@@ -8,6 +8,7 @@
  */
 import { mulberry32 } from '../util/rng.js';
 import { recomputeCoverage, relocatePop } from './topology.js';
+import { createMarketing } from './marketing.js';
 import { FOOTPRINT } from './siting.js';
 import { REGIONS, DEFAULT_REGION, sanitizeRegion } from './regions.js';
 
@@ -18,7 +19,7 @@ const GAME_FIELDS = [
   'status', 'speed', 'elapsed', 'dayTime', 'day', 'clock', 'money', 'sla', 'reputation', 'subscribers',
   'activeId', 'nextSpawn', 'nextTicketId', 'stats', 'today', 'history', 'works', 'builds', 'nextWorkId',
   'network', 'weather', 'tutorial', 'billing', 'level', 'mode', 'cableEdits', 'dc', 'region', 'regionLocked',
-  'crew', 'finance',
+  'crew', 'finance', 'marketing',
 ];
 
 /** Field node yang tidak ikut disimpan: objek Three.js dan referensi rumah (diturunkan ulang). */
@@ -151,6 +152,8 @@ export function restoreGame(game, data, { reset = false } = {}) {
     if (data.game[key] !== undefined) game[key] = plain(data.game[key]);
   }
   game.paused = true; // permainan yang dilanjutkan dibuka dalam keadaan dijeda
+  // Simpanan lama belum punya pemasaran: pakai nilai awal yang aman.
+  game.marketing = { ...createMarketing(), ...(game.marketing ?? {}) };
   game.tickets = plain(data.tickets);
   game.outbox = [];
   game.routeCache = new Map();

@@ -8,6 +8,7 @@
  * Semua yang dibangun dan dibayar di tutorial tetap terbawa ke shift.
  */
 import { spawnTicket, AREA_RADIUS } from './game.js';
+import { grantHumas } from './crew.js';
 import { snapToRoad } from './topology.js';
 
 export const TUTORIAL_BONUS = 2_000_000;
@@ -32,6 +33,11 @@ export const TUTORIAL_STEPS = [
   { id: 'intro', manual: true },
   { id: 'odc', done: (g) => g.topology.odcs.some((o) => o.status === 'built') },
   { id: 'feeder', done: (g) => g.topology.odcs.some((o) => o.fed) },
+  {
+    id: 'pemicu',
+    manual: true,
+    done: (g, tut) => Boolean(tut.flags.pemicu) || (g.marketing?.history.length ?? 0) > 0,
+  },
   {
     id: 'ticket',
     enter: (g, tut) => spawnPracticeRtnet(g, tut),
@@ -102,7 +108,8 @@ export function createTutorialState() {
     done: false,
     skipped: false,
     bonusPaid: false,
-    flags: { triedHouse: false },
+    humasPaid: false,
+    flags: { triedHouse: false, pemicu: false },
     tickets: { rtnet: null, noc: null, soc: null },
     spots: { odc: null, odp: null },
     mistakes: 0,
@@ -184,9 +191,14 @@ function endTutorial(game, skipped) {
     game.money += bonus;
     game.today.income += bonus;
   }
+  let humas = null;
+  if (!skipped && !tut.humasPaid) {
+    tut.humasPaid = true;
+    humas = grantHumas(game);
+  }
   // Shift berjalan: tiket acak mulai datang (bila ODC sudah aktif).
   game.nextSpawn = Math.min(game.nextSpawn, 8);
-  pushEvent(game, { type: 'tutorial-end', skipped, bonus, removed });
+  pushEvent(game, { type: 'tutorial-end', skipped, bonus, removed, humas: humas?.id ?? null });
 }
 
 export function finishTutorial(game) {

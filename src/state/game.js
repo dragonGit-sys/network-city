@@ -9,6 +9,7 @@ import { rulesFor, levelOutcome } from './levels.js';
 import { challengeOutcome, challengeMix, pickByMix } from './challenges.js';
 import { createBilling, recordSubscriber, promiseOutcome, billDay, hashString, makeWishes, wishOf } from './citizens.js';
 import { regionMods } from './regions.js';
+import { createMarketing, stepMarketing, organicInterest } from './marketing.js';
 import {
   createCrew,
   createFinance,
@@ -151,6 +152,8 @@ export function createGame(topology, seed = 987654, { level = null, mode = 'camp
     cableEdits: {},
     // Tiket baru mulai masuk setelah ODC pertama mendapat feeder.
     network: { firstOdcReady: false },
+    // Pemasaran/Humas: kluster tercover, pemicu permintaan, awareness (marketing.js).
+    marketing: createMarketing(),
     // Lab konfigurasi (backend lokal). Tiket `config` hanya muncul bila lab siap.
     lab: { available: false, scenarios: [] },
     // Tutorial awal shift (lihat tutorial.js); null = tidak ada tutorial.
@@ -323,10 +326,8 @@ export function spawnTicket(game, opts = {}) {
   if (type === 'rtnet') {
     const area = opts.area ?? pickDemandArea(game);
     if (!area) return null;
-    const need = Math.min(
-      area.houses.length,
-      opts.need ?? 2 + (rng() < 0.5 ? 1 : 0) + (game.day >= 3 && rng() < 0.4 ? 1 : 0),
-    );
+    const baseNeed = opts.need ?? 2 + (rng() < 0.5 ? 1 : 0) + (game.day >= 3 && rng() < 0.4 ? 1 : 0);
+    const need = Math.min(area.houses.length, baseNeed + (area.extraNeed ?? 0));
     ticket = {
       id,
       type,
@@ -342,7 +343,12 @@ export function spawnTicket(game, opts = {}) {
         need,
         installed: 0,
         // Tiap rumah punya kemauan dan paket sendiri (citizens.js); rumah yang menolak bisa dibujuk.
-        wishes: makeWishes(id, area.houses.map((h) => h.id), need, { fast: regionMods(game).fast, practice }),
+        wishes: makeWishes(id, area.houses.map((h) => h.id), need, {
+          fast: regionMods(game).fast,
+          practice,
+          interest: area.interest ?? organicInterest(game),
+          channel: area.channel ?? null,
+        }),
       },
     };
   } else if (type === 'noc') {
@@ -928,11 +934,33 @@ export function stepGame(game, dt) {
   );
 
   if (tutorial) {
+    stepMarketing(game, delta);
     stepTutorial(game);
     return; // tanpa tiket acak, pergantian hari, atau kalah selama tutorial
   }
 
   game.nextSpawn -= delta;
+  stepMarketing(game, delta);
+  if (game.marketing?.pendingArea) {
+    const area = game.marketing.pendingArea;
+    game.marketing.pendingArea = null;
+    const wanted = new Set(area.houseIds);
+    const houses = game.topology.houses.filter((h) => wanted.has(h.id) && !h.installed);
+    if (openTickets(game).length < TICKET_LIMIT && houses.length >= 4) {
+      spawnTicket(game, {
+        type: 'rtnet',
+        area: {
+          cx: area.cx,
+          cz: area.cz,
+          houses,
+          interest: area.interest,
+          extraNeed: area.extraNeed ?? 0,
+          channel: area.channel ?? null,
+        },
+      });
+      game.nextSpawn = Math.max(game.nextSpawn, 12);
+    }
+  }
   if (game.nextSpawn <= 0) {
     if (game.network.firstOdcReady && openTickets(game).length < TICKET_LIMIT) {
       spawnTicket(game);

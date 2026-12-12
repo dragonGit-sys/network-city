@@ -10,6 +10,7 @@
  * dan tidak perlu disimpan.
  */
 import { citizenFor, planOf, PLANS, PLAN_ORDER } from './citizens.js';
+import { marketingSnapshot } from './marketing.js';
 import { ponUsed, odcCapacity, networkStats } from './build.js';
 import { DAILY_OPEX, SOC_PLAYBOOK } from './game.js';
 import { rulesFor } from './levels.js';
@@ -285,6 +286,7 @@ export function dcSnapshot(game) {
     revenue: revenueOf(game, customers),
     monitor: monitorOf(game, customers, alarms),
     crew: crewSnapshot(game),
+    marketing: marketingSnapshot(game),
     stats: networkStats(game),
   };
 }

@@ -2,14 +2,16 @@
 // Angka dihitung di src/state/datacenter.js; modul ini hanya menyusun HTML-nya.
 import { dcSnapshot } from '../state/datacenter.js';
 import { rupiah, rupiahShort, countdown } from '../util/format.js';
+import { icon } from './icons.js';
 
 export const TABS = [
-  { id: 'dashboard', label: 'Dashboard', icon: '▦' },
-  { id: 'pelanggan', label: 'Pelanggan', icon: '☺' },
-  { id: 'pemasukan', label: 'Pemasukan', icon: '₹' },
-  { id: 'monitoring', label: 'Monitoring', icon: '◉' },
-  { id: 'tim', label: 'Tim', icon: '☻' },
-  { id: 'keuangan', label: 'Keuangan', icon: '₿' },
+  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+  { id: 'pelanggan', label: 'Pelanggan', icon: 'customer' },
+  { id: 'pemasukan', label: 'Pemasukan', icon: 'revenue' },
+  { id: 'monitoring', label: 'Monitoring', icon: 'monitor' },
+  { id: 'tim', label: 'Tim', icon: 'team' },
+  { id: 'pemasaran', label: 'Pemasaran', icon: 'marketing' },
+  { id: 'keuangan', label: 'Keuangan', icon: 'wallet' },
 ];
 
 export const FILTERS = [
@@ -311,7 +313,7 @@ export function monitorHtml(snap) {
 }
 
 const stars = (level) => '★'.repeat(level) + '☆'.repeat(3 - level);
-const SKILL_ICON = { lapangan: '⛏', noc: '☎', security: '⛨', engineer: '⌨' };
+const SKILL_ICON = { lapangan: 'pole', noc: 'monitor', security: 'warning', engineer: 'terminal', humas: 'marketing' };
 
 function memberCard(m, snap) {
   const status = m.busy ? `Bertugas · ${esc(m.busy.label ?? m.busy.kind)}` : 'Siap kerja';
@@ -324,10 +326,10 @@ function memberCard(m, snap) {
         : `<span class="dc-pill" data-tone="warn">Terutang ${rupiah(m.accrued)}</span>`;
   const fire = `<button class="btn btn-ghost crew-act" type="button" data-dc-act="fire:${esc(m.id)}"${m.busy ? ' disabled' : ''}>Berhentikan</button>`;
   return `<article class="crew-card" data-busy="${Boolean(m.busy)}" data-skill="${m.skill}">
-    <span class="crew-avatar" aria-hidden="true"><b>${esc(m.name.slice(0, 1))}</b><i>${SKILL_ICON[m.skill]}</i></span>
+    <span class="crew-avatar" aria-hidden="true"><b>${esc(m.name.slice(0, 1))}</b><i>${icon(SKILL_ICON[m.skill], { size: 12 })}</i></span>
     <div class="crew-main">
       <strong>${esc(m.name)}</strong>
-      <span class="crew-skill">${esc(m.skillLabel)} <span class="crew-level" aria-label="Level ${m.level}">${stars(m.level)}</span></span>
+      <span class="crew-skill">${esc(m.skillLabel)} <span class="crew-level" role="img" aria-label="Level ${m.level}">${stars(m.level)}</span></span>
       <span class="crew-status">${status}</span>
       ${m.busy ? `<span class="crew-progress" role="progressbar" aria-valuenow="${Math.round(m.busy.ratio * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${(m.busy.ratio * 100).toFixed(0)}%"></i></span>` : ''}
       <div class="crew-pay">${pay}<small>${m.free ? 'awal' : `${rupiahShort(m.salary)}/bulan`}</small></div>
@@ -342,7 +344,7 @@ function candidateCard(c) {
     <span class="crew-avatar" aria-hidden="true"><b>${esc(c.name.slice(0, 1))}</b><i>${SKILL_ICON[c.skill]}</i></span>
     <div class="crew-main">
       <strong>${esc(c.name)}</strong>
-      <span class="crew-skill">${esc(c.skillLabel)} <span class="crew-level" aria-label="Level ${c.level}">${stars(c.level)}</span></span>
+      <span class="crew-skill">${esc(c.skillLabel)} <span class="crew-level" role="img" aria-label="Level ${c.level}">${stars(c.level)}</span></span>
       <div class="crew-pay"><span class="dc-pill" data-tone="${c.tight ? 'warn' : 'ok'}">${rupiahShort(c.salary)}/bulan</span>
         <small>${c.affordable ? (c.tight ? 'Kas pas-pasan' : 'Kas cukup') : 'Kas kurang'}</small></div>
     </div>
@@ -353,9 +355,9 @@ function candidateCard(c) {
 export function crewHtml(snap) {
   const c = snap.crew;
   const level = (skill) => c.members.filter((m) => m.skill === skill).length;
-  const missing = ['lapangan', 'noc', 'security', 'engineer'].filter((k) => level(k) === 0);
+  const missing = ['lapangan', 'noc', 'security', 'engineer', 'humas'].filter((k) => level(k) === 0);
   const note = missing.length
-    ? `Belum ada kru ${missing.map((k) => ({ lapangan: 'Lapangan', noc: 'Teknisi NOC', security: 'Security', engineer: 'Network Engineer' })[k]).join(', ')}: pekerjaan itu tetap jalan tapi lebih lambat.`
+    ? `Belum ada kru ${missing.map((k) => ({ lapangan: 'Lapangan', noc: 'Teknisi NOC', security: 'Security', engineer: 'Network Engineer', humas: 'Humas' })[k]).join(', ')}: pekerjaan itu tetap jalan tapi lebih lambat.`
     : 'Semua bidang punya kru.';
   return `
     <div class="dc-kpis">
@@ -372,6 +374,51 @@ export function crewHtml(snap) {
       <h3 id="dc-h-cand">Kandidat <small>diperbarui tiap gajian</small></h3>
       <div class="crew-grid">${c.candidates.map(candidateCard).join('') || '<p class="dc-empty">Belum ada kandidat. Tunggu gajian berikutnya.</p>'}</div>
       <p class="dc-note">Rekrut butuh kas minimal satu gaji bulanan. Gaji dihitung sejak hari masuk dan dibayar penuh saat gajian.</p>
+    </section>`;
+}
+
+export function marketingHtml(snap) {
+  const mk = snap.marketing;
+  if (!mk) return '<p class="dc-empty">Data pemasaran belum tersedia.</p>';
+  const pct = Math.round(mk.awareness);
+  const active = mk.active
+    ? `<div class="dc-panel"><h3 id="dc-h-active">Pemicu berjalan</h3>
+        <p class="dc-note">${esc(mk.active.label)} · kluster ${esc(mk.active.clusterId)} · sisa ${Math.ceil(mk.active.remaining)} detik</p>
+        <div class="dc-bar" data-tone="ok"><i style="width:${Math.round(mk.active.progress * 100)}%"></i></div></div>`
+    : '';
+  const clusters = mk.clusters
+    .map(
+      (c) => `<div class="dc-cluster">
+        <span><b>${esc(c.label)}</b> · ${c.count} rumah tercover · ${c.freePorts} port bebas</span>
+        <span class="dc-cluster-acts">
+          <button type="button" class="dc-go" data-dc-act="peta:${esc(c.id)}">Lihat di peta</button>
+          ${mk.levels
+            .map(
+              (l) => `<button type="button" class="dc-go" data-dc-act="pemicu:${esc(c.id)}:${esc(l.id)}"
+                ${l.affordable && !mk.active ? '' : 'disabled'} title="${esc(l.detail)}">${esc(l.label)} · ${l.duration}s</button>`,
+            )
+            .join(' ')}
+        </span>
+      </div>`,
+    )
+    .join('');
+  const humas = mk.humas.length
+    ? mk.humas.map((m) => `${esc(m.name)} (level ${m.level})`).join(', ')
+    : 'Belum ada kru Humas: pemicu tetap bisa jalan, tapi lebih lambat.';
+  return `
+    <div class="dc-kpis">
+      ${kpi('Kesadaran merek', `${pct}%`, 'makin tinggi, makin cepat')}
+      ${kpi('Pasang lebih cepat', `${Math.round((1 - mk.effect.durationMul) * 100)}%`, 'karena kesadaran merek')}
+      ${kpi('Kluster siap', String(mk.clusters.length), 'ODP dengan feeder')}
+    </div>
+    ${active}
+    <section class="dc-panel" aria-labelledby="dc-h-pemicu">
+      <h3 id="dc-h-pemicu">Pemicu permintaan wilayah</h3>
+      ${clusters || '<p class="dc-empty">Belum ada kluster tercover. Bangun ODC, tarik feeder, lalu ODP-nya otomatis jadi kluster.</p>'}
+    </section>
+    <section class="dc-panel" aria-labelledby="dc-h-humas">
+      <h3 id="dc-h-humas">Tim Humas</h3>
+      <p class="dc-note">${humas}</p>
     </section>`;
 }
 
@@ -428,6 +475,7 @@ const BUILDERS = {
   pemasukan: revenueHtml,
   monitoring: monitorHtml,
   tim: crewHtml,
+  pemasaran: marketingHtml,
   keuangan: financeHtml,
 };
 
@@ -461,10 +509,10 @@ export function createDataCenter({ root = document.getElementById('app'), getGam
           <h2 id="dc-title">Ruang kendali Kebayoran Baru</h2>
         </div>
         <div class="dc-chips-info" data-dc-chips></div>
-        <button class="dc-x" type="button" data-dc-close aria-label="Keluar dari data center">✕</button>
+        <button class="dc-x" type="button" data-dc-close aria-label="Keluar dari data center">${icon('close', { size: 16 })}</button>
       </header>
       <nav class="dc-nav" role="tablist" aria-label="Isi data center">
-        ${TABS.map((t) => `<button class="dc-tab" type="button" role="tab" id="dc-tab-${t.id}" aria-controls="dc-body" data-dc-tab="${t.id}"><span aria-hidden="true">${t.icon}</span>${t.label}</button>`).join('')}
+        ${TABS.map((t) => `<button class="dc-tab" type="button" role="tab" id="dc-tab-${t.id}" aria-controls="dc-body" data-dc-tab="${t.id}" aria-hidden="false">${icon(t.icon, { size: 15 })}${t.label}</button>`).join('')}
       </nav>
       <div class="dc-body" id="dc-body" role="tabpanel" tabindex="0" data-dc-body></div>
       <footer class="dc-foot">

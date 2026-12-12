@@ -43,13 +43,14 @@ function populated(n = 12) {
 
 test('setiap tab menghasilkan HTML dengan isi yang diharapkan', () => {
   const snap = dcSnapshot(populated());
-  assert.deepEqual(TABS.map((t) => t.id), ['dashboard', 'pelanggan', 'pemasukan', 'monitoring', 'tim', 'keuangan']);
+  assert.deepEqual(TABS.map((t) => t.id), ['dashboard', 'pelanggan', 'pemasukan', 'monitoring', 'tim', 'pemasaran', 'keuangan']);
   const expect = {
     dashboard: ['Perlu perhatian', 'Paket pelanggan', 'Pemasukan harian', 'Kapasitas'],
     pelanggan: ['Telat bayar', 'Cari pelanggan', 'data-dc-rows', '12 dari 12 pelanggan'],
     pemasukan: ['Proyeksi tutup buku', 'Pendapatan per paket', 'Masuk dan keluar per hari'],
     monitoring: ['Port PON OLT', 'Alarm NOC', 'Navigasi jaringan', 'data-dc-go="node:ODC-1"', 'data-dc-go="node:POP"'],
     tim: ['Kru perusahaan', 'Kandidat', 'data-dc-act="hire:C-', 'Termasuk opex', 'Gajian berikutnya'],
+    pemasaran: ['Kesadaran merek', 'Pemicu permintaan wilayah', 'Tim Humas', 'Belum ada kluster tercover'],
     keuangan: ['Slip gaji', 'Riwayat gajian', 'Gaji terutang', 'Belum ada gajian'],
   };
   for (const tab of TABS) {

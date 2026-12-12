@@ -72,6 +72,8 @@ export function createDock({ onPreview, onWeather, onCamera, onStyle, onSound, o
     phase.textContent = previewing
       ? `${phaseLabel(s.skyHour)} · langit ${hourLabel(s.skyHour)}`
       : `${phaseLabel(s.skyHour)} · live`;
+    // Baris jam + label harus muat di dock 300px: label dipotong, tooltip penuh.
+    phase.title = phase.textContent;
     if (!dragging) slider.value = String(s.skyHour);
     slider.setAttribute('aria-valuetext', `Langit ${hourLabel(s.skyHour)}`);
     live.setAttribute('aria-pressed', String(!previewing));

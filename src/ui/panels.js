@@ -28,6 +28,7 @@ import { ODP_RADIUS } from '../state/topology.js';
 import { regionOf } from '../state/regions.js';
 import { contactFor, stageOf, PLANS } from '../state/citizens.js';
 import { avatarSvg, clockAt } from './citizen.js';
+import { icon } from './icons.js';
 
 const KIND_LABEL = { rtnet: 'RT/RW net', noc: 'NOC', soc: 'SOC', config: 'Konfigurasi' };
 const SKILL_LABEL = { noc: 'Teknisi NOC', security: 'Security', engineer: 'Network Engineer' };
@@ -70,7 +71,7 @@ export function createPanels(root, { onAction, onCommand }) {
           <span class="panel-kicker">${kicker}</span>
           <h3>${title}</h3>
         </div>
-        <button class="panel-close" data-action="close" aria-label="Tutup panel" type="button">✕</button>
+        <button class="panel-close" data-action="close" aria-label="Tutup panel" type="button">${icon('close', { size: 15 })}</button>
       </div>`;
   }
 
@@ -124,7 +125,7 @@ export function createPanels(root, { onAction, onCommand }) {
           </button>
         </div>
         <div class="route-edit">
-          <button class="btn" data-action="cable-flip" type="button" ${plan.blocked ? 'disabled' : ''} title="Pindahkan seluruh rute dan tiangnya ke bahu jalan seberang">⇄ Pindah ke seberang jalan</button>
+          <button class="btn" data-action="cable-flip" type="button" ${plan.blocked ? 'disabled' : ''} title="Pindahkan seluruh rute dan tiangnya ke bahu jalan seberang">${icon('swap', { size: 14 })} Pindah ke seberang jalan</button>
           ${plan.edited ? '<button class="btn btn-ghost" data-action="cable-reset" type="button">Kembalikan otomatis</button>' : ''}
         </div>
         <p class="backbone-note">${plan.edited ? '<b>Rute diatur manual.</b> ' : ''}Pita menyala = rute kabel di bahu jalan, tiang kuning = tiang baru. <b>Drag tiang kuning</b> di peta untuk menggesernya, misalnya ke bahu seberang supaya sejajar. Bisa juga tekan 5 lalu drag dari sumber ke sini.</p>
@@ -457,6 +458,7 @@ export function createPanels(root, { onAction, onCommand }) {
 
     root.innerHTML = html;
     root.hidden = false;
+    document.getElementById('app')?.classList.add('panel-open');
 
     const slot = root.querySelector('.panel-terminal-slot');
     if (slot) {
@@ -611,6 +613,7 @@ export function createPanels(root, { onAction, onCommand }) {
       view = null;
       root.hidden = true;
       root.innerHTML = '';
+      document.getElementById('app')?.classList.remove('panel-open');
     },
     get view() {
       return view;

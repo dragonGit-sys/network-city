@@ -126,6 +126,9 @@ export const stageOf = (ticket) => ticket.payload?.stage ?? 'request';
 const WANT_CHANCE = 0.7;
 /** Sebaran paket yang diminta (hemat, keluarga; sisanya ngebut). */
 const PLAN_SHARE = { hemat: 0.38, keluarga: 0.4 };
+
+/** Geseran porsi paket per saluran promosi (pemicu). */
+const CHANNEL_SHIFT = { selebaran: -0.08, sosmed: 0.12, kampanye: 0.04 };
 /** Biaya promo pasang gratis untuk membujuk rumah yang belum mau, dan peluang berhasil. */
 export const PERSUADE_COST = 100_000;
 export const PERSUADE_CHANCE = 0.55;
@@ -135,17 +138,22 @@ export const PERSUADE_CHANCE = 0.55;
  * tiket dan rumah (tanpa rng permainan). Selalu ada cukup rumah yang mau untuk memenuhi `need`.
  * `fast` menggeser permintaan ke paket cepat (wilayah). Tiket latihan: semua mau paket Keluarga.
  */
-export function makeWishes(ticketId, houseIds, need, { fast = 0, practice = false } = {}) {
+export function makeWishes(ticketId, houseIds, need, { fast = 0, practice = false, interest = 0, channel = null } = {}) {
   const wishes = {};
+  const wantChance = Math.min(0.97, WANT_CHANCE + interest);
+  // Saluran promosi menggeser porsi paket: selebaran ke hemat, sosmed ke ngebut.
+  const shift = CHANNEL_SHIFT[channel] ?? 0;
+  const hemat = Math.max(0.05, PLAN_SHARE.hemat - fast);
+  const ngebut = Math.max(0.05, Math.min(0.9, 1 - hemat - PLAN_SHARE.keluarga + shift));
+  const span = hemat + PLAN_SHARE.keluarga + ngebut;
   for (const id of houseIds) {
     if (practice) {
       wishes[id] = { wants: true, plan: DEFAULT_PLAN, tried: false };
       continue;
     }
-    const hemat = Math.max(0.1, PLAN_SHARE.hemat - fast);
-    const r = unit(`${ticketId}:${id}:paket`);
+    const r = unit(`${ticketId}:${id}:paket`) * span;
     const plan = r < hemat ? 'hemat' : r < hemat + PLAN_SHARE.keluarga ? 'keluarga' : 'ngebut';
-    wishes[id] = { wants: unit(`${ticketId}:${id}:mau`) < WANT_CHANCE, plan, tried: false };
+    wishes[id] = { wants: unit(`${ticketId}:${id}:mau`) < wantChance, plan, tried: false };
   }
   let wanting = houseIds.filter((id) => wishes[id].wants).length;
   for (const id of houseIds) {

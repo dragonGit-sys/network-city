@@ -9,7 +9,7 @@ export const QUALITY_LEVELS = ['low', 'mid', 'high'];
 export const QUALITY_SETTINGS = {
   high: { shadows: true, ao: true, bloom: true, post: true, pixelRatio: 1.75 },
   mid: { shadows: true, ao: false, bloom: true, post: true, pixelRatio: 1.5 },
-  low: { shadows: false, ao: false, bloom: false, post: false, pixelRatio: 1.25 },
+  low: { shadows: false, ao: false, bloom: false, post: false, pixelRatio: 0.8 },
 };
 
 /** Ambang rata-rata waktu frame (ms) sebelum turun satu tingkat. */

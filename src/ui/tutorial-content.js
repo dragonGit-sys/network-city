@@ -275,6 +275,15 @@ export function stepGuide(id, ctx) {
         marker: odc ? { x: odc.x, z: odc.z, radius: 10 } : null,
       };
     }
+    case 'pemicu': {
+      return {
+        title: 'Pemicu permintaan wilayah',
+        text:
+          'Kluster RW dengan ODP sudah tercover. Klik gedung <b>data center</b>, buka tab <b>Pemasaran</b>, lalu jalankan <b>Selebaran</b> di kluster teratas. Humas menggarap promosi selama durasi tertentu, lalu tiket pasang dari warga datang.',
+        highlight: ['[data-dc-act^="pemicu:"]'],
+        next: 'Lewati pemicu',
+      };
+    }
     case 'ticket': {
       const ticket = ticketOf('rtnet');
       return {

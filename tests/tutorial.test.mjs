@@ -62,6 +62,7 @@ function playTo(game, target) {
   while (order.indexOf(stepId(game)) < until) {
     const id = stepId(game);
     if (id === 'intro') tutorialNext(game);
+    else if (id === 'pemicu') tutorialNext(game);
     else if (id === 'odc') {
       const s = tut.spots.odc;
       const odc = placeNode(game, 'odc', s.x, s.z).node;

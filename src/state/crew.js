@@ -12,8 +12,9 @@ export const SKILLS = {
   noc: { key: 'noc', label: 'Teknisi NOC', detail: 'Memperbaiki gangguan jaringan' },
   security: { key: 'security', label: 'Security', detail: 'Menahan serangan SOC' },
   engineer: { key: 'engineer', label: 'Network Engineer', detail: 'Tiket konfigurasi' },
+  humas: { key: 'humas', label: 'Humas', detail: 'Pemicu permintaan wilayah dan awareness' },
 };
-export const SKILL_ORDER = ['lapangan', 'noc', 'security', 'engineer'];
+export const SKILL_ORDER = ['lapangan', 'noc', 'security', 'engineer', 'humas'];
 
 /** Pengali durasi kerja: tanpa kru berskill lebih lambat; level 1 = kecepatan permainan sebelum kru ada. */
 export const SOLO_FACTOR = 1.6;
@@ -93,6 +94,15 @@ export function createCrew() {
 
 export function createFinance() {
   return { ledger: [], paidTotal: 0 };
+}
+
+/** Hadiah tutorial: satu kru Humas level 1 gratis. Null bila sudah punya Humas gratis. */
+export function grantHumas(game) {
+  if (game.crew.members.some((m) => m.skill === 'humas' && m.free)) return null;
+  const member = makeMember(game, { skill: 'humas', level: 1 }, { free: true });
+  game.crew.members.push(member);
+  game.outbox.push({ type: 'crew', change: 'join', member: member.id });
+  return member;
 }
 
 /** Pasang tiga kru awal dari paket. Dipanggil saat game dibuat (bawaan Seimbang) dan saat pemain memilih. */

@@ -230,7 +230,7 @@
             <strong class="metric-value" id="m-sla">100%</strong>
             <span class="meter" aria-hidden="true"><i id="m-sla-bar"></i></span>
             <span class="stars" id="m-stars" role="img" aria-label="Bintang level" hidden>
-              <i data-star="1">★</i><i data-star="2">★</i><i data-star="3">★</i>
+              <i data-star="1"></i><i data-star="2"></i><i data-star="3"></i>
             </span>
           </div>
           <div class="metric">
@@ -264,7 +264,7 @@
         </div>
       </header>
 
-      <div class="navkit" aria-label="Skala dan arah">
+      <div class="navkit" role="group" aria-label="Skala dan arah">
         <div class="scale" aria-hidden="true">
           <span class="scale-label">Skala</span>
           <span class="scale-bar" id="scale-bar"></span>
@@ -287,20 +287,20 @@
             <input type="range" id="dock-hour" min="0" max="24" step="0.05" value="8" aria-describedby="dock-phase" />
           </label>
           <button class="dock-btn round" id="btn-pause" type="button" aria-label="Jeda simulasi" aria-pressed="false">
-            <span class="btn-glyph" id="pause-glyph">❚❚</span>
+            <span class="btn-glyph" id="pause-glyph" data-icon="pause" data-icon-size="14"></span>
           </button>
           <button class="dock-btn" id="btn-speed" type="button" aria-label="Ubah kecepatan simulasi">1×</button>
           <button class="dock-btn live" id="btn-live" type="button" aria-pressed="true" title="Langit mengikuti jam shift">Live</button>
           <button class="dock-btn fold" id="dock-fold" type="button" aria-expanded="true" aria-controls="dock-more" aria-label="Lipat panel tampilan">
-            <span aria-hidden="true">⌄</span>
+            <span data-icon="chevron-down" data-icon-size="14" aria-hidden="true"></span>
           </button>
         </div>
         <div class="dock-more" id="dock-more">
           <div class="dock-row seg" role="group" aria-label="Cuaca">
-            <button class="seg-btn" type="button" data-weather="auto" aria-pressed="true"><span aria-hidden="true">◐</span> Auto</button>
-            <button class="seg-btn" type="button" data-weather="cerah" aria-pressed="false"><span aria-hidden="true">☀</span> Cerah</button>
-            <button class="seg-btn" type="button" data-weather="hujan" aria-pressed="false"><span aria-hidden="true">☂</span> Hujan</button>
-            <button class="seg-btn" type="button" data-weather="badai" aria-pressed="false"><span aria-hidden="true">ϟ</span> Badai</button>
+            <button class="seg-btn" type="button" data-weather="auto" aria-pressed="true"><span data-icon="auto" data-icon-size="14" aria-hidden="true"></span> Auto</button>
+            <button class="seg-btn" type="button" data-weather="cerah" aria-pressed="false"><span data-icon="sun" data-icon-size="14" aria-hidden="true"></span> Cerah</button>
+            <button class="seg-btn" type="button" data-weather="hujan" aria-pressed="false"><span data-icon="rain" data-icon-size="14" aria-hidden="true"></span> Hujan</button>
+            <button class="seg-btn" type="button" data-weather="badai" aria-pressed="false"><span data-icon="warning" data-icon-size="14" aria-hidden="true"></span> Badai</button>
           </div>
           <p class="dock-note" id="dock-weather-note">Cuaca normal.</p>
           <div class="dock-row seg two" role="group" aria-label="Kamera">
@@ -308,14 +308,14 @@
             <button class="seg-btn" type="button" data-cam="ortho" aria-pressed="false">Ortho</button>
           </div>
           <div class="dock-row seg two" role="group" aria-label="Kualitas render">
-            <button class="seg-btn" type="button" data-style="realism" aria-pressed="true">✦ Realism</button>
+            <button class="seg-btn" type="button" data-style="realism" aria-pressed="true"><span data-icon="sun" data-icon-size="13" aria-hidden="true"></span> Realism</button>
             <button class="seg-btn" type="button" data-style="low" aria-pressed="false">Rendah <kbd>C</kbd></button>
           </div>
           <div class="dock-row seg one" role="group" aria-label="Tampilan jaringan">
-            <button class="seg-btn" type="button" data-blueprint="lock" aria-pressed="false" title="Kota putih dengan jaringan biru. Menyala otomatis saat alat Tarik kabel atau Drop dipakai."><span aria-hidden="true">▦</span> Blueprint <kbd>B</kbd></button>
+            <button class="seg-btn" type="button" data-blueprint="lock" aria-pressed="false" title="Kota putih dengan jaringan biru. Menyala otomatis saat alat Tarik kabel atau Drop dipakai."><span data-icon="blueprint" data-icon-size="14" aria-hidden="true"></span> Blueprint <kbd>B</kbd></button>
           </div>
           <div class="dock-row seg three" role="group" aria-label="Suara">
-            <button class="seg-btn" type="button" data-sound="all" aria-pressed="true"><span aria-hidden="true">♪</span> Semua</button>
+            <button class="seg-btn" type="button" data-sound="all" aria-pressed="true"><span data-icon="sound" data-icon-size="14" aria-hidden="true"></span> Semua</button>
             <button class="seg-btn" type="button" data-sound="sfx" aria-pressed="false">Efek</button>
             <button class="seg-btn" type="button" data-sound="off" aria-pressed="false">Senyap <kbd>M</kbd></button>
           </div>
@@ -326,7 +326,7 @@
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"></span>
           <div class="brand-text">
-            <strong class="brand-word">JARINGAN<b>WARGA</b></strong>
+            <strong class="brand-word"><span>JARINGAN</span><b>WARGA</b></strong>
             <span class="brand-loc">
               <em>Kawasan</em> <span class="loc-area">Kebayoran Baru</span><span class="loc-sep" aria-hidden="true">›</span><span id="loc-street" class="loc-street">—</span>
             </span>
@@ -364,31 +364,31 @@
 
       <div class="toolbar" role="toolbar" aria-label="Alat kerja">
         <button class="tool" data-tool="inspect" type="button" aria-pressed="true">
-          <span class="tool-icon" aria-hidden="true">◎</span>
+          <span class="tool-icon" data-icon="inspect" aria-hidden="true"></span>
           <span class="tool-text"><b>Periksa</b><i>1</i></span>
         </button>
         <button class="tool" data-tool="odc" type="button" aria-pressed="false" title="Pasang ODC (kabinet splitter 1:4)">
-          <span class="tool-icon" aria-hidden="true">▣</span>
+          <span class="tool-icon" data-icon="odc" aria-hidden="true"></span>
           <span class="tool-text"><b>ODC</b><i>2</i></span>
         </button>
         <button class="tool" data-tool="odp" type="button" aria-pressed="false" title="Pasang tiang ODP (splitter 1:8)">
-          <span class="tool-icon" aria-hidden="true">⊤</span>
+          <span class="tool-icon" data-icon="odp" aria-hidden="true"></span>
           <span class="tool-text"><b>Tiang ODP</b><i>3</i></span>
         </button>
         <button class="tool" data-tool="pole" type="button" aria-pressed="false" title="Pasang tiang penyangga kabel udara">
-          <span class="tool-icon" aria-hidden="true">ǀ</span>
+          <span class="tool-icon" data-icon="pole" aria-hidden="true"></span>
           <span class="tool-text"><b>Tiang</b><i>4</i></span>
         </button>
         <button class="tool" data-tool="fiber" type="button" aria-pressed="false" title="Tarik kabel feeder/distribusi: drag dari sumber ke tujuan (G ganti udara/galian)">
-          <span class="tool-icon" aria-hidden="true">≋</span>
+          <span class="tool-icon" data-icon="fiber" aria-hidden="true"></span>
           <span class="tool-text"><b>Tarik kabel</b><i>5</i></span>
         </button>
         <button class="tool" data-tool="cable" type="button" aria-pressed="false" title="Tarik kabel drop ke rumah">
-          <span class="tool-icon" aria-hidden="true">⌁</span>
+          <span class="tool-icon" data-icon="drop" aria-hidden="true"></span>
           <span class="tool-text"><b>Drop</b><i>6</i></span>
         </button>
         <button class="tool" data-tool="terminal" type="button" aria-pressed="false">
-          <span class="tool-icon" aria-hidden="true">▮</span>
+          <span class="tool-icon" data-icon="terminal" aria-hidden="true"></span>
           <span class="tool-text"><b>Terminal</b><i>7</i></span>
         </button>
       </div>

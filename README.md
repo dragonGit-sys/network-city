@@ -78,11 +78,20 @@ UI berbahasa Indonesia, perintah terminal dalam bahasa Inggris.
   (harga kabel dan tiang, frekuensi tiket, cuaca, permintaan paket cepat). Aturannya ada di
   `src/state/regions.js`.
 - **Kru dan gaji** — mulai dengan tiga kru dari paket Tim Pembangun, Seimbang, atau Responder
-  (sudah termasuk biaya operasional). Rekrut Lapangan, Teknisi NOC, Security, atau Network Engineer
-  di tab **Tim** data center; gaji tampil bulanan, menumpuk harian, dan dibayar penuh tiap 5 hari
-  game (laporan di tab **Keuangan**). Kru Lapangan mempercepat bangunan dan kabel; tiket NOC, SOC,
-  dan konfigurasi punya tombol **Serahkan ke kru**. Tanpa kru berskill pekerjaan tetap jalan, lebih
-  lambat. Kode di `src/state/crew.js` dan bagian delegasi di `src/state/game.js`.
+  (sudah termasuk biaya operasional). Rekrut Lapangan, Teknisi NOC, Security, Network Engineer, atau
+  Humas di tab **Tim** data center; gaji tampil bulanan, menumpuk harian, dan dibayar penuh tiap
+  5 hari game (laporan di tab **Keuangan**). Kru Lapangan mempercepat bangunan dan kabel; tiket NOC,
+  SOC, dan konfigurasi punya tombol **Serahkan ke kru**. Tanpa kru berskill pekerjaan tetap jalan,
+  lebih lambat. Kode di `src/state/crew.js` dan bagian delegasi di `src/state/game.js`.
+- **Pemicu permintaan wilayah (Humas)** — setelah ODC punya feeder, tab **Pemasaran** di data center
+  menampilkan kluster rumah yang tercover tiap tiang ODP. Pilih kluster lalu jalankan paket
+  **Selebaran** (45 dtk, Rp 250 rb), **Sosmed lokal** (90 dtk, Rp 750 rb), atau **Kampanye**
+  (120 dtk, Rp 1,5 jt, tiket +1 rumah). Humas yang menganggur memegang pekerjaan itu dan selesai
+  lebih cepat; tanpa Humas pemicu tetap jalan 1,6× lebih lama. Setelah selesai, tiket RT/RW lahir di
+  kluster tersebut, bukan di tempat acak. **Kesadaran merek** (0–100) naik +10 per hari selama
+  Humas menganggur dan turun 20 tiap pemicu selesai: memperpendek pemicu sampai 25% dan menaikkan
+  minat tiket organik sampai 8%. Kode di `src/state/marketing.js`, tes di
+  `tests/marketing.test.mjs`.
 - **Paket per rumah dan keluhan** — tiap rumah di area tiket mau atau tidak mau berlangganan dan
   meminta paketnya sendiri (balon abu-abu = belum mau, bisa dibujuk dengan promo). Gangguan NOC yang
   dibiarkan membuat ikon di atas rumah berubah dari silang ke wajah kesal lalu marah, dan bila
@@ -110,6 +119,14 @@ Di game, buka terminal (tekan 7) lalu `lab connect`. Perintah: `lab list`, `lab 
 Data kota sudah dibakar di `public/data/city.json` lewat `scripts/fetch-osm.mjs`,
 jadi game tidak memanggil API OSM saat dimainkan.
 
+### Tampilan dan ikon
+
+Semua ikon fungsional adalah SVG garis satu keluarga (`src/ui/icons.js`); bintang
+penilaian memakai `starIcon` (satu-satunya ikon isi) dan teks bintang hanya tersisa
+di tooltip/aria. Motif garis sinyal dipakai di layar awal dan empty state antrean.
+Tiga tingkat tampilan yang konsisten: Perspektif, Ortho, dan Blueprint (`B`), dengan
+tier kualitas Realism (tinggi) dan Rendah (`C`) ditambah penurunan otomatis ke mid.
+
 ### Uji tampilan pembangunan
 
 `/?autostart=1&demo=1&build=0.5` membangun jaringan contoh lalu menjeda game dengan satu
@@ -131,6 +148,8 @@ Parameter uji lain:
   `?team=pembangun|seimbang|responder` memilih tim awal. Dengan `?autostart=1` wilayah tetap Pusat Kota
   dan tim Seimbang.
 - `?autostart=1` tidak memakai progres kampanye, mode bebas, maupun tantangan harian.
+- `?fog=0` mematikan awan penutup di luar Zona Inti (batas pandang juga dilepas);
+  `?fogRadius=900` mengubah radius tampil default 1.250 m.
 - Simpanan versi lama (sebelum level) ditolak dengan pesan dan dihapus.
 
 ### Data center

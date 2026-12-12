@@ -14,7 +14,7 @@ const AREA_FILL = {
  * Minimap utara-di-atas: lapisan statis (taman, air, jalan) digambar sekali ke
  * kanvas offscreen; titik ODP, alarm dan bingkai kamera digambar ulang ~5 Hz.
  */
-export function createMinimap(canvas, { roads, areas = [], bounds, onNavigate }) {
+export function createMinimap(canvas, { roads, areas = [], bounds, onNavigate, radius = null }) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const ctx = canvas.getContext('2d');
   const view = [Math.max(bounds[0], -1500), Math.max(bounds[1], -1300), Math.min(bounds[2], 1500), Math.min(bounds[3], 1300)];
@@ -60,6 +60,21 @@ export function createMinimap(canvas, { roads, areas = [], bounds, onNavigate })
         if (i) b.lineTo(u, v);
         else b.moveTo(u, v);
       }
+      b.stroke();
+    }
+    if (radius) {
+      // Awan menutup area di luar batas pandang, sama seperti di dunia 3D.
+      const [cu, cv] = tf.toMap(0, 0);
+      const cr = radius * tf.scale;
+      b.beginPath();
+      b.rect(0, 0, size, size);
+      b.arc(cu, cv, cr, 0, Math.PI * 2, true);
+      b.fillStyle = 'rgba(16, 26, 29, 0.94)';
+      b.fill();
+      b.beginPath();
+      b.arc(cu, cv, cr, 0, Math.PI * 2);
+      b.strokeStyle = 'rgba(198, 218, 214, 0.42)';
+      b.lineWidth = 1;
       b.stroke();
     }
   }

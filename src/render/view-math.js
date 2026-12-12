@@ -28,3 +28,10 @@ export function niceScale(mpp, targetPx = 90) {
   for (const s of steps) if (s * pow <= raw) meters = s * pow;
   return { meters, px: meters / mpp };
 }
+
+/** Titik pan di dalam lingkaran radius `radius` (meter), arahnya dipertahankan. */
+export function clampToCircle(x, z, radius) {
+  const len = Math.hypot(x, z);
+  if (!(radius > 0) || len <= radius) return [x, z];
+  return [(x / len) * radius, (z / len) * radius];
+}

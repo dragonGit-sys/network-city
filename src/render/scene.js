@@ -3,7 +3,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { clamp } from '../util/format.js';
 import { samplePalette, sunDirection } from './palette.js';
 import { QUALITY_SETTINGS, nextQuality, isSoftwareGpu } from './quality.js';
-import { orthoHalfHeight, effectiveHour } from './view-math.js';
+import { orthoHalfHeight, effectiveHour, clampToCircle } from './view-math.js';
 import { createPost } from './post.js';
 import { WEATHER_NAME, wetness } from '../state/weather.js';
 
@@ -17,9 +17,11 @@ const TAU = Math.PI * 2;
 
 /** Kontrol kamera ala city-builder: drag kiri geser, drag kanan putar, scroll zoom. */
 export class CameraRig {
-  constructor(camera, canvas, { onPick, onHover, onDragStart, onDrag, onDragEnd } = {}) {
+  constructor(camera, canvas, { onPick, onHover, onDragStart, onDrag, onDragEnd, boundsRadius = null } = {}) {
     this.camera = camera;
     this.canvas = canvas;
+    // Batas pan berbentuk lingkaran (meter). null = kotak lama ±2.400.
+    this.boundsRadius = boundsRadius;
     this.onPick = onPick;
     this.onHover = onHover;
     // Drag objek (rencana ODC/tiang): onDragStart mengembalikan true untuk mengambil alih.
@@ -203,10 +205,24 @@ export class CameraRig {
     this._clampTarget();
   }
 
+  /** Batas pan: lingkaran radius tampil (fog) atau kotak lama bila null. */
+  setBoundsRadius(r) {
+    this.boundsRadius = Number.isFinite(r) && r > 0 ? r : null;
+    this._clampTarget();
+  }
+
   _clampTarget() {
-    this.goal.target.x = clamp(this.goal.target.x, -2400, 2400);
-    this.goal.target.z = clamp(this.goal.target.z, -2400, 2400);
-    this.goal.target.y = 0;
+    const t = this.goal.target;
+    const r = this.boundsRadius;
+    if (r) {
+      const [x, z] = clampToCircle(t.x, t.z, r);
+      t.x = x;
+      t.z = z;
+    } else {
+      t.x = clamp(t.x, -2400, 2400);
+      t.z = clamp(t.z, -2400, 2400);
+    }
+    t.y = 0;
   }
 
   reset() {
@@ -683,6 +699,8 @@ float gNoise(vec2 p) {
   let perfGrace = 90;
 
   function pixelRatio() {
+    // Browser otomatis: satu piksel per CSS px supaya raster tangkapan layar murah.
+    if (navigator.webdriver) return 1;
     return Math.min(window.devicePixelRatio || 1, QUALITY_SETTINGS[quality].pixelRatio);
   }
 
@@ -783,6 +801,9 @@ float gNoise(vec2 p) {
   }
 
   function render(focus, { dist = 600 } = {}) {
+    // GPU software menggambar di CPU: tab tersembunyi (headless screenshot,
+    // tab latar) tidak menggambar sama sekali agar compositor lega.
+    if (softwareGpu && document.visibilityState !== 'visible') return;
     if (focus && autoQuality && document.visibilityState === 'visible') adaptQuality();
     sky.position.copy(camera.position);
     // Kamera ortho berdiri jauh di belakang fokus: kabutnya dikurangi supaya kota tidak pudar.

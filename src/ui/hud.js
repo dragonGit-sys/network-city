@@ -10,6 +10,7 @@ import { PRESETS, PRESET_ORDER, SKILLS } from '../state/crew.js';
 /** Kartu panduan mengecil sendiri setelah selama ini tanpa langkah baru. */
 const HINT_SHOW_MS = 30_000;
 import { avatarSvg } from './citizen.js';
+import { icon, starIcon } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -79,6 +80,7 @@ export function createHud({
   const slaBox = sla.closest('.metric');
   const starsEl = $('m-stars');
   const starEls = [...starsEl.querySelectorAll('[data-star]')];
+  starEls.forEach((el) => { el.innerHTML = starIcon(true); });
   const levelBox = $('m-level-box');
   const levelLabel = $('m-level-label');
   const goalEl = $('m-goal');
@@ -171,7 +173,7 @@ export function createHud({
     ticketCount.dataset.empty = open.length === 0 ? 'true' : 'false';
 
     pauseBtn.setAttribute('aria-pressed', String(game.paused));
-    pauseGlyph.textContent = game.paused ? '▶' : '❚❚';
+    pauseGlyph.innerHTML = icon(game.paused ? 'play' : 'pause', { size: 14 });
     speedBtn.textContent = `${game.speed}×`;
 
     setTickets(game);
@@ -354,6 +356,7 @@ export function createHud({
     overlayToken += 1;
     overlayCard.innerHTML = html;
     overlay.hidden = false;
+    syncIntroChrome();
   }
 
   /** Tutup kartu awal setelah klik selesai, bila isi overlay belum diganti kartu lain. */
@@ -366,6 +369,13 @@ export function createHud({
 
   function hideOverlay() {
     overlay.hidden = true;
+    syncIntroChrome();
+  }
+
+  /** Layar judul: sembunyikan chrome HUD di belakang kartu awal. */
+  function syncIntroChrome() {
+    const intro = !overlay.hidden && !!overlayCard.querySelector('[data-action^="start"]');
+    document.getElementById('app')?.classList.toggle('intro-open', intro);
   }
 
   function isOverlayOpen() {
@@ -429,6 +439,7 @@ export function createHud({
         <p class="fine">Tutorial 11 langkah memandu membangun ODC, tiang ODP dan pelanggan pertama, lalu latihan NOC dan SOC. Semua yang dibangun tetap dipakai.</p>`;
     }
     showOverlay(`
+      <svg class="signal-line" viewBox="0 0 320 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 8h96l14-6 16 12 16-12 16 12 14-6h148" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle class="sig-node" cx="96" cy="8" r="2.4"/><circle class="sig-node" cx="224" cy="8" r="2.4"/></svg>
       <p class="eyebrow">Simulator jaringan · Kebayoran Baru</p>
       <h1>Jaringan Warga</h1>
       <p class="lede">Kamu yang pegang RT/RW net di satu kecamatan. Jaringan mulai dari nol: hanya data center di pusat. Lima level, dari gang pertama sampai kota penuh: bangun FTTH, jaga link NOC tetap hidup, dan tahan serangan di SOC. Jaringan dan kasmu terbawa ke level berikutnya.</p>
@@ -450,7 +461,7 @@ export function createHud({
     const items = levelMap(progress)
       .map(
         (l) =>
-          `<li data-state="${l.state}" title="${escapeHtml(`${l.name} · ${l.days} hari · ${l.targetSubs} pelanggan`)}"><b>${l.id}</b><span>${escapeHtml(l.name)}</span><em aria-label="${l.stars} bintang">${starHtml(l.stars)}</em></li>`,
+          `<li data-state="${l.state}" title="${escapeHtml(`${l.name} · ${l.days} hari · ${l.targetSubs} pelanggan`)}"><b>${l.id}</b><span>${escapeHtml(l.name)}</span><em role="img" aria-label="${l.stars} bintang">${starHtml(l.stars)}</em></li>`,
       )
       .join('');
     const best = recordsLine(free?.records);
@@ -470,8 +481,8 @@ export function createHud({
       v.won && v.action === 'next'
         ? '<button class="btn btn-ghost" data-action="level-retry" type="button">Ulangi level ini</button>'
         : '';
-    const stars = [1, 2, 3].map((n) => `<i data-lit="${n <= v.stars}">★</i>`).join('');
-    const lines = v.lines.map((l, i) => `<li data-ok="${v.won ? l.ok : false}">${'★'.repeat(i + 1)} ${escapeHtml(l.text)}</li>`).join('');
+    const stars = [1, 2, 3].map((n) => `<i data-lit="${n <= v.stars}">${starIcon(n <= v.stars)}</i>`).join('');
+    const lines = v.lines.map((l, i) => `<li data-ok="${v.won ? l.ok : false}">${starIcon(true).repeat(i + 1)} ${escapeHtml(l.text)}</li>`).join('');
     showOverlay(`
       <div class="level-card">
         <p class="eyebrow">Level ${v.level} · ${escapeHtml(v.name)}</p>
@@ -491,7 +502,7 @@ export function createHud({
     const cells = calendar
       .map(
         (c) =>
-          `<li data-today="${c.today}" data-played="${c.stars != null}"><span>${escapeHtml(c.label)}</span><em aria-label="${c.stars ?? 0} bintang">${c.stars != null ? starHtml(c.stars) : '·'}</em></li>`,
+          `<li data-today="${c.today}" data-played="${c.stars != null}"><span>${escapeHtml(c.label)}</span><em role="img" aria-label="${c.stars ?? 0} bintang">${c.stars != null ? starHtml(c.stars) : '·'}</em></li>`,
       )
       .join('');
     return `<ul class="daily-calendar" aria-label="Tujuh hari terakhir">${cells}</ul>`;
@@ -499,7 +510,7 @@ export function createHud({
 
   /** Kartu "Tantangan hari ini": tugas, syarat bintang, kalender, dan komentar tokoh pembukanya. */
   function challengeCard(challenge, { best = null, calendar = [], extra = '' } = {}) {
-    const lines = challenge.starLines.map((t, i) => `<li data-ok="${best != null && best > i}">${'★'.repeat(i + 1)} ${escapeHtml(t)}</li>`).join('');
+    const lines = challenge.starLines.map((t, i) => `<li data-ok="${best != null && best > i}">${starIcon(true).repeat(i + 1)} ${escapeHtml(t)}</li>`).join('');
     showOverlay(`
       <div class="level-card">
         <p class="eyebrow">Tantangan hari ini${best != null ? ` · terbaik ${starGlyphs(best)}` : ''}</p>
@@ -518,8 +529,8 @@ export function createHud({
 
   /** Kartu hasil tantangan. `improved` = bintang terbaik tanggal ini bertambah. */
   function challengeEndCard(outcome, { improved = false, best = null, calendar = [], extra = '' } = {}) {
-    const stars = [1, 2, 3].map((n) => `<i data-lit="${n <= outcome.stars}">★</i>`).join('');
-    const lines = outcome.lines.map((l, i) => `<li data-ok="${l.ok}">${'★'.repeat(i + 1)} ${escapeHtml(l.text)}</li>`).join('');
+    const stars = [1, 2, 3].map((n) => `<i data-lit="${n <= outcome.stars}">${starIcon(n <= outcome.stars)}</i>`).join('');
+    const lines = outcome.lines.map((l, i) => `<li data-ok="${l.ok}">${starIcon(true).repeat(i + 1)} ${escapeHtml(l.text)}</li>`).join('');
     showOverlay(`
       <div class="level-card">
         <p class="eyebrow">Tantangan hari ini${improved ? ' · bintang terbaik baru' : ''}</p>
@@ -542,7 +553,7 @@ export function createHud({
   function campaignCard(progress, { extra = '', records = null } = {}) {
     const s = campaignSummary(progress);
     const rows = s.lines
-      .map((l) => `<li><span>${l.id}. ${escapeHtml(l.name)}</span><em aria-label="${l.stars} bintang">${starHtml(l.stars)}</em></li>`)
+      .map((l) => `<li><span>${l.id}. ${escapeHtml(l.name)}</span><em role="img" aria-label="${l.stars} bintang">${starHtml(l.stars)}</em></li>`)
       .join('');
     const best = recordsLine(records);
     showOverlay(`
@@ -617,7 +628,7 @@ export function createHud({
     const options = PRESET_ORDER.map((key) => {
       const p = PRESETS[key];
       const rows = p.members
-        .map((m) => `<li>${escapeHtml(SKILLS[m.skill].label)} <span class="crew-level">${'★'.repeat(m.level)}${'☆'.repeat(3 - m.level)}</span></li>`)
+        .map((m) => `<li>${escapeHtml(SKILLS[m.skill].label)} <span class="crew-level">${starHtml(m.level)}</span></li>`)
         .join('');
       return `
         <button class="team-option" data-action="team:${key}" type="button">

@@ -5,11 +5,14 @@
 import { LEVELS, SLA_FOR_STAR2, levelRules } from '../state/levels.js';
 import { isUnlocked, totalStars, MAX_STARS } from '../state/campaign.js';
 import { rupiahShort } from '../util/format.js';
+import { starIcon } from './icons.js';
 
 export const starGlyphs = (n, max = 3) => '★'.repeat(n) + '☆'.repeat(Math.max(0, max - n));
 
-/** Sama dengan starGlyphs, tapi bintang kosong diredupkan lewat CSS (HTML aman: hanya glyph). */
-export const starHtml = (n, max = 3) => `<span class="sg-on">${'★'.repeat(n)}</span><span class="sg-off">${'☆'.repeat(Math.max(0, max - n))}</span>`;
+/** Sama dengan starGlyphs, tapi ikon SVG: bintang kosong digambar garis tipis. */
+export const starHtml = (n, max = 3) =>
+  Array.from({ length: max }, (_, i) =>
+    `<i class="star" data-lit="${i < n}">${starIcon(i < n)}</i>`).join('');
 
 /** Satu baris per level untuk peta level di kartu awal. */
 export function levelMap(progress) {

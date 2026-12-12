@@ -17,7 +17,9 @@ import { createNetworkView } from './world/networkView.js';
 import { TechnicianVan } from './world/vehicle.js';
 import { createTraffic } from './world/traffic.js';
 import { loadRail, createRail, elevatedCorridorFilter } from './world/rail.js';
+import { createFog, VIEW_RADIUS } from './world/fog.js';
 import { createHud } from './ui/hud.js';
+import { hydrateIcons } from './ui/icons.js';
 import { createPanels } from './ui/panels.js';
 import { createLoading } from './ui/loading.js';
 import { createCitizenDialog } from './ui/citizen.js';
@@ -62,6 +64,7 @@ import { NODE_COST, poleCost, routeToPoint, workFor } from './state/build.js';
 import { chooseRegion, canChooseRegion } from './state/region-choice.js';
 import { REGIONS, sanitizeRegion } from './state/regions.js';
 import { PRESETS, setPreset, hireCrew, fireCrew } from './state/crew.js';
+import { startPemicu, pemicuLevel, clusterById } from './state/marketing.js';
 import { recordDcVisit } from './state/datacenter.js';
 import { runCommand } from './sim/commands.js';
 import { findPath, pathToPoints } from './sim/pathfind.js';
@@ -127,11 +130,20 @@ import { createTutorialUi } from './ui/tutorial.js';
 import { stepGuide, MODALS, STEP_MODALS, consequenceModal } from './ui/tutorial-content.js';
 
 // Parameter URL untuk uji tampilan & tangkapan layar (mis. ?quality=high&hour=18&cam=ortho).
+import { isSoftwareGpu } from './render/quality.js';
 const params = new URLSearchParams(window.location.search);
 const forcedQuality = ['high', 'mid', 'low'].includes(params.get('quality')) ? params.get('quality') : null;
+// Batas pandang visual (hanya tampilan): awan di luar radius, pan kamera, dan minimap.
+// ?fog=0 mematikan semuanya (tangkapan layar/uji lama), ?fogRadius= mengubah radius.
+const fogRadiusParam = Number(params.get('fogRadius'));
+const viewRadius = Number.isFinite(fogRadiusParam) && fogRadiusParam > 0 ? fogRadiusParam : VIEW_RADIUS;
+const fogEnabled = params.get('fog') !== '0';
 
 const canvas = document.getElementById('viewport');
-const viewport = createViewport(canvas, { quality: forcedQuality });
+let viewport = null;
+/** Awan penutup area luar Zona Inti (murni visual). */
+let cloudSea = null;
+let gameLoop = null;
 
 let city = null;
 let landuse = null;
@@ -171,6 +183,15 @@ let preview = null;
 let dragging = null; // { id, kind } saat menggeser rencana/tiang
 let hudTimer = 0;
 let overlayTimer = 0;
+// Biaya frame terakhir saat modal terbuka. Di perangkat lemah (renderer
+// perangkat lunak) jeda digandakan supaya thread utama tidak selalu sibuk.
+let overlayFrameCost = 0;
+let lastSoftwareRender = 0;
+// Browser otomatis: gambar beberapa frame lalu diam, supaya compositor bisa
+// menyelesaikan tangkapan layar di mesin tanpa GPU.
+const automatedBrowser = navigator.webdriver === true;
+if (automatedBrowser) document.documentElement.dataset.automated = 'true';
+let automatedFrames = 0;
 let lastHover = 0;
 
 const raycaster = new THREE.Raycaster();
@@ -212,6 +233,8 @@ installScenarioCommands(labShell, labClient, {
     if (game) noteConfigHint(game, res.scenarioId, res.hintsUsed);
   },
 });
+
+hydrateIcons();
 
 hud = createHud({
   onStart: ({ tutorial } = {}) => beginShift({ tutorial }),
@@ -349,7 +372,8 @@ function openDataCenter(tab = 'dashboard') {
     return;
   }
   sfx.click();
-  dcFlow.enter({ tab });
+  closePanel();
+  dcFlow.enter({ tab, story: params.get('story') !== '0' });
 }
 
 // Autosave ke localStorage. ?autostart=1 (uji tampilan/demo) tidak menyentuh simpanan.
@@ -394,8 +418,6 @@ panels = createPanels(document.getElementById('panel'), {
 
 const loading = createLoading();
 
-boot();
-
 /** Beri browser satu frame untuk menggambar progres sebelum kerja berat berikutnya. */
 // setTimeout cadangan: rAF berhenti di tab latar, boot tidak boleh ikut macet.
 const yieldFrame = () =>
@@ -404,8 +426,20 @@ const yieldFrame = () =>
     setTimeout(r, 60);
   });
 
+boot();
+
 async function boot() {
   try {
+    // Renderer baru dibuat setelah frame pertama: DOMContentLoaded dan layar
+    // pemuatan tampil lebih dulu, kerja berat WebGL tidak menahan halaman.
+    await yieldFrame();
+    viewport = createViewport(canvas, { quality: forcedQuality });
+    // GPU software (termasuk browser otomatis tanpa GPU): animasi CSS dimatikan dan
+    // blur komposisi dilepas supaya satu tangkapan layar tidak menahan compositor.
+    if (viewport.isSoftwareGpu() || navigator.webdriver === true) {
+      document.documentElement.dataset.reduceMotion = 'true';
+      document.documentElement.dataset.softGpu = 'true';
+    }
     loading.set(4, 'Mengunduh data OpenStreetMap Kebayoran Baru…');
     let fetched = 0;
     const track = (promise) =>
@@ -473,6 +507,14 @@ async function boot() {
     });
     rig.enabled = false;
 
+    cloudSea = createFog(viewport.scene, {
+      radius: viewRadius,
+      quality: viewport.getQuality(),
+      reducedMotion: document.documentElement.dataset.reduceMotion === 'true',
+    });
+    cloudSea.setEnabled(fogEnabled);
+    rig.setBoundsRadius(fogEnabled ? viewRadius : null);
+
     blueprint = createBlueprint({
       viewport,
       canvas,
@@ -495,6 +537,7 @@ async function boot() {
       roads: city.roads,
       areas: landuse.areas,
       bounds: city.bounds,
+      radius: fogEnabled ? viewRadius : null,
       onNavigate: (x, z, odpId) => {
         if (!rig.enabled) return;
         rig.flyTo(x, z, odpId ? 190 : null);
@@ -510,7 +553,7 @@ async function boot() {
 
     applyDebugParams();
 
-    startLoop({ onUpdate: update, onRender: render });
+    gameLoop = startLoop({ onUpdate: update, onRender: render });
     // ?tutorial=reset: tutorial dianggap belum pernah dimainkan (uji coba).
     if (params.get('tutorial') === 'reset') setTutorialDone(false);
     const saved = persist ? readSave() : null;
@@ -693,7 +736,19 @@ function runDemo() {
         });
       }
     }
-    dcFlow.enter({ tab: ['dashboard', 'pelanggan', 'pemasukan', 'monitoring'].includes(dcTab) ? dcTab : 'dashboard', story: params.get('story') !== '0' });
+    // Hook uji tampilan: tunggu shift benar-benar berjalan, baru buka tab data center.
+    const dcTabId = ['dashboard', 'pelanggan', 'pemasukan', 'monitoring', 'pemasaran'].includes(dcTab) ? dcTab : 'dashboard';
+    let dcTries = 0;
+    const dcTimer = setInterval(() => {
+      dcTries += 1;
+      if (game?.status === 'playing') {
+        clearInterval(dcTimer);
+        closePanel();
+        dcFlow.enter({ tab: dcTabId, story: params.get('story') !== '0' });
+        return;
+      }
+      if (dcTries > 60) clearInterval(dcTimer);
+    }, 250);
   }
   // ?citizen=request|survey|schedule|status|panel|bill: buka dialog warga untuk uji tampilan.
   const cz = params.get('citizen');
@@ -1051,8 +1106,49 @@ function pickTeam(key) {
   sfx.success();
 }
 
-/** Aksi dari tab Tim di data center: rekrut dan berhentikan. */
+/** Pemicu dari tab Pemasaran: `id` berformat `<kluster>:<paket>`. */
+function pemicuAction(id) {
+  const [clusterId, levelId] = String(id).split(':');
+  const level = pemicuLevel(levelId);
+  const result = startPemicu(game, clusterId, levelId);
+  if (!result.ok) {
+    hud.toast('Pemicu belum bisa jalan', result.reason, 'bad');
+    sfx.fail();
+    return;
+  }
+  if (tutorialActive(game)) game.tutorial.flags.pemicu = true;
+  hud.toast(
+    `Pemicu ${level?.label ?? 'pemasaran'} berjalan`,
+    `${result.active.total} detik · Humas ${result.active.crew ? result.active.crew.name : 'tidak ada, dikerjakan sendiri'}.`,
+    'ok',
+  );
+  sfx.success();
+  drainOutbox();
+  hud.update(game, { weather: viewport.getWeather() });
+}
+
+/** Tombol "Lihat di peta" di tab Pemasaran: tutup data center, terbang ke kluster, sorot ODP-nya. */
+function lihatKluster(clusterId) {
+  const cluster = clusterById(game, clusterId);
+  if (!cluster) return;
+  dcUi.close({ silent: true });
+  closePanel();
+  rig.flyTo(cluster.cx, cluster.cz, 260);
+  selectNode(cluster.odpId, false);
+  hud.toast('Kluster tercover', `${cluster.label} · ${cluster.count} rumah siap dipicu.`, 'ok');
+  sfx.click();
+}
+
+/** Aksi dari tab Tim dan tab Pemasaran di data center: rekrut, berhentikan, pemicu. */
 function crewAction(kind, id) {
+  if (kind === 'pemicu') {
+    pemicuAction(id);
+    return;
+  }
+  if (kind === 'peta') {
+    lihatKluster(id);
+    return;
+  }
   if (tutorialActive(game)) {
     hud.toast('Belum bisa', 'Selesaikan tutorial dulu.', 'bad');
     return;
@@ -1244,7 +1340,7 @@ function continueSaved({ play = false, quiet = false } = {}) {
   if (!quiet) {
     hud.toast(
       game.level ? `Level ${game.level} · Hari ${game.day}` : `Dilanjutkan · Hari ${game.day}`,
-      play ? 'Level diulang dari awal. Semoga lebih mulus kali ini.' : 'Permainan dijeda. Tekan Space atau tombol ▶ untuk melanjutkan.',
+      play ? 'Level diulang dari awal. Semoga lebih mulus kali ini.' : 'Permainan dijeda. Tekan Space untuk melanjutkan.',
       'ok',
     );
   }
@@ -2289,15 +2385,34 @@ function update(dt) {
 }
 
 function render(dt) {
+  if (automatedBrowser) {
+    if (automatedFrames >= 1) return;
+    automatedFrames += 1;
+    // Beri compositor satu kesempatan menampilkan frame ini, lalu hentikan loop:
+    // di mesin tanpa GPU, simulasi 20 Hz + repaint terus-menerus membuat
+    // tangkapan layar tidak pernah selesai.
+    window.setTimeout(() => gameLoop?.stop(), 250);
+  }
+  // GPU software (SwiftShader dkk.) menggambar di main thread: beri napas
+  // untuk compositor, maksimal ~2,5 fps, supaya halaman tetap responsif.
+  if (viewport.isSoftwareGpu()) {
+    const now = performance.now();
+    // GPU software: render hanya kalau sudah lewat jeda, dan berhenti total
+    // saat halaman tersembunyi (tab latar / headless sedang screenshot).
+    if (document.hidden) return;
+    if (now - lastSoftwareRender < 400) return;
+    lastSoftwareRender = now;
+  }
   if (!game) {
     viewport.render(null);
     return;
   }
   if (hud?.isOverlayOpen()) {
     overlayTimer += dt;
-    if (overlayTimer < 0.25) return;
+    if (overlayTimer < (overlayFrameCost > 250 ? 1 : 0.25)) return;
     overlayTimer = 0;
   }
+  const frameStart = performance.now();
   view.update(dt, viewport.camera, canvas.clientWidth, canvas.clientHeight, game.elapsed);
   // Balon dihitung ulang tiap 0,4 dtk (tenggat tiket berubah seiring waktu); digambar tiap frame.
   bubbleTimer += dt;
@@ -2310,6 +2425,7 @@ function render(dt) {
   bubbles.update(dt, viewport.camera, canvas.clientHeight, rig.cur.dist);
   city.setNight(viewport.getNight());
   streetLights?.setNight(viewport.getNight());
+  if (cloudSea?.enabled) cloudSea.update(dt, viewport.scene.fog.color);
   viewport.render(rig.cur.target, { dist: rig.cur.dist });
 
   hudTimer += dt;
@@ -2324,6 +2440,7 @@ function render(dt) {
     navTimer = 0;
     updateNavigation();
   }
+  overlayFrameCost = performance.now() - frameStart;
 }
 
 const PENDING_EVENTS = new Set(['node-building', 'node-built', 'node-removed', 'node-demolished', 'region', 'cable', 'pole', 'work', 'cable-edit']);

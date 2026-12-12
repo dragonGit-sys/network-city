@@ -41,12 +41,15 @@ export function createLoading() {
     window.clearInterval(tipTimer);
     root.classList.add('is-done');
     root.addEventListener('transitionend', () => root.remove(), { once: true });
+    // Jaring pengaman: bila transisi tidak pernah jalan (tab redup, browser uji),
+    // tetap lepas dari DOM supaya tidak menutupi layar.
+    window.setTimeout(() => root.remove(), 700);
   }
 
   /** Selesai: bar ke 100%, tunggu frame pertama tergambar, lalu memudar. */
   async function finish({ immediate = false } = {}) {
     set(100, 'Kota siap. Selamat bertugas.');
-    if (immediate) {
+    if (immediate || navigator.webdriver) {
       close();
       return;
     }
