@@ -370,6 +370,91 @@ Acceptance: seluruh layar utama bersih di 390 dan 1280 px, tidak ada ikon placeh
 
 Di luar: ilustrasi/foto hasil generator AI, animasi sinematik, tema terang, dan restyle 3D.
 
+## Phase 13: ODC berantai, upgrade core, dan kualitas sinyal
+
+Tujuan: ODC baru tidak wajib menarik feeder sampai data center. Ia boleh menyadap feeder ODC lain (di ODC-nya atau di tiang feeder udara) dengan tarikan pendek. Harganya: core kabel yang terbatas (bisa di-upgrade), ketergantungan pada ODC hulu, dan sinyal yang melemah di ujung rantai. Redaman menjadi kualitas sinyal yang memengaruhi pelanggan.
+
+### Keputusan (hasil tanya jawab dengan pemilik game)
+- Sadapan feeder: titik sadap adalah tiang di feeder udara atau ODC itu sendiri. Feeder galian hanya bisa disadap di ODC-nya.
+- Ketergantungan: hulu putus membuat ODC dan ODP di bawahnya ikut mati. Dibuat nyata lewat tiket NOC baru "feeder putus", yang hanya muncul pada ODC yang punya cabang.
+- Core: dicatat dan dibatasi. Pilihan kabel feeder 8 / 16 / 48 / 96 core. Ada fitur upgrade core (permintaan tambahan).
+- Tiang dipakai bersama antar jalur, dan tarik kabel ikut berubah.
+- Redaman menjadi bagian penting: ada tingkat kualitas sinyal yang berdampak ke pelanggan (permintaan tambahan).
+- Asumsi: tiap ODC anak tetap memakai port PON OLT sendiri (satu per modul splitter).
+- Di luar cakupan: berbagi PON antar-ODC, sadapan di tengah feeder galian, sadapan dari kabel distribusi, perawatan konektor sebagai fitur terpisah, penurunan core atau galian ke udara.
+
+### Temuan kode
+- Kunci ada di `sourceAllowed` (`src/state/build.js`): target ODC hanya boleh dari `pop`. Feeder tersimpan di `odc.feeder` (`from`, `points`, `poleSpots`, `meters`, `mode`). Simpanan memakai serialisasi generik, jadi field opsional baru aman **tanpa menaikkan `SAVE_VERSION`**. Default saat dibaca: `trunk = 0`, `cores = 96`, `tap = null`.
+- Tiang sudah bisa dipakai ulang (`polePlan`, radius 18 m) dan `recomputePoleUsage` sudah menangani tiang yang dipakai banyak kabel. Belum ada titik sadap, hitungan beban tiang, maupun tampilan "dipakai bersama".
+- `fiberToOdp` hanya membaca `odc.feeder.meters`. `fed` tidak pernah menjadi `false`, dan tiket NOC hanya menyasar satu ODP lewat `payload.odpId`.
+- Redaman sekarang hanya dipakai di `installHouse` (tolak bila di bawah −27 dBm) dan ditampilkan di panel. Di skala kota ini ia hampir tidak pernah menjadi batas, karena itu dibuat jadi tingkat kualitas sinyal.
+- Hook pengaruh ke pelanggan yang sudah ada: cuaca (`weather.js`: `nocBias`, `losBias`), status pelanggan `putus/lambat/telat/aktif` (`datacenter.js`), pemilihan ODP tiket NOC acak seragam (`availableNocOdp`), tutup buku (`billDay`).
+- Contoh biaya: feeder udara 1 km ke data center ±Rp 13,2 jt (kabel Rp 6 jt + 24 tiang × Rp 300 rb). Sadapan 200 m dengan kabel 16 core ±Rp 0,8 jt kabel ditambah paling banyak Rp 1,2 jt tiang.
+
+### Rancangan
+
+**Feeder, core, dan sadapan**
+- `odc.feeder` mendapat `tap` (`{ kind: 'node' | 'pole', parentId, poleId, x, z }` atau `null`), `trunk` (meter dari data center sampai titik sadap), dan `cores`. `feeder.from` berisi id ODC induk atau `'POP'`. `feeder.meters` tetap panjang tarikan baru, jadi biaya dan tampilan lama tidak berubah. Panjang serat total = `trunk + meters`; `trunk` dihitung dengan memproyeksikan titik sadap ke `feeder.points` induk.
+- Anak ODC diturunkan dari data (`feeder.from === id`) ditambah pekerjaan feeder yang sedang berjalan; tidak ada daftar anak yang disimpan.
+- Core terbawa sebuah ODC = `splitters` sendiri + core terbawa semua anaknya. Aturan: di tiap ODC pada rantai ke data center, core terbawa ≤ core kabelnya.
+- Pilihan kabel feeder 8/16/48/96 core. Harga kabel feeder × 0,55 / 0,7 / 0,85 / 1,0. Default 96 untuk jalur langsung ke data center, 16 untuk sadapan. Semua angka berupa konstanta di `network.js`.
+- Tanpa pilihan sumber, `cablePlan` membandingkan data center dengan kandidat sadapan (ODC terbangun dan aktif, ditambah paling banyak tiga tiang feeder udara terdekat per ODC lewat jarak lurus), memilih yang termurah yang sah, dan mengembalikan `alternatives` serta `savings` terhadap jalur ke data center.
+
+**Upgrade core**
+- `upgradeFeeder(game, odcId, { cores, mode })` memasang kabel pengganti di rute yang sama. Hanya boleh menaikkan core; mode hanya boleh berubah dari udara ke galian.
+- Biaya = kabel baru − 30% nilai kabel lama. Tiang tidak dibeli lagi. Waktu ±70% dari tarikan biasa. Selama pekerjaan kabel lama tetap melayani (tanpa putus); perpindahan terjadi saat selesai.
+- Udara ke galian ditolak selama masih ada anak yang menyadap di tiang ODC itu.
+- Bila sadapan ditolak karena core penuh, pesan menyebut ODC penyebabnya (`coreBlocker`) dan menawarkan tombol "Upgrade ODC-X ke N core (Rp …)".
+- Upgrade ke galian juga memperbaiki sinyal saat cuaca buruk.
+
+**Kualitas sinyal (redaman), modul murni `src/state/signal.js`**
+- Sumber redaman: serat 0,35 dB/km, splitter, konektor (sudah ada), **tiap sadapan +1,5 dB**, dan **cuaca di kabel udara**: hujan +0,5 dB/km, badai +1,2 dB/km (angka awal, mudah disetel). Kabel galian tidak terkena cuaca.
+- Dua nilai Rx: **Rx rancangan** (tanpa cuaca, dipakai untuk izin pasang) dan **Rx efektif** (dengan cuaca, dipakai untuk efek operasional).
+- Tingkat dari Rx efektif (awal): **sehat** ≥ −20 dBm, **tipis** ≥ −24, **kritis** ≥ −27, **mati** < −27.
+- Efek ke pelanggan:
+  1. Tiket NOC: ODP tipis/kritis lebih sering dipilih (bobot 1 / 2,5 / 5; bila semua bobot sama, kembali ke `pick` biasa supaya urutan acak lama tidak berubah). Gejala lebih sering `latensi`; ODP yang jatuh ke "mati" karena cuaca menghasilkan `los`. Tiket menyimpan `cause: 'redaman'`; jalur yang sama akan terus bermasalah sampai pemain memperbaikinya (upgrade ke galian, sumber lebih dekat).
+  2. Tagihan: kompensasi saat tutup buku (tipis ×0,9, kritis ×0,7).
+  3. Status dan keluhan: pelanggan tipis/kritis tampil "lambat" di data center, keluhan memanas lebih cepat.
+  4. Pemasangan: Rx rancangan < −27 tetap ditolak; tipis dan kritis menampilkan peringatan dan akibatnya.
+  5. Diagnosis: `ping`, `traceroute`, `alarms` menampilkan Rx dan packet loss.
+  6. Tampilan: panel ODP/rumah/data center menampilkan rincian anggaran redaman (OLT, serat feeder, sadapan, splitter, distribusi, drop, cuaca) dan tabel "Kualitas sinyal" terurut dari yang terburuk.
+
+**Ketergantungan**
+- `src/state/dependency.js` (murni): `downstreamOf`, `isLive`, daftar ODC yang sedang putus. `fed` tetap berarti "kabel terpasang".
+- Tiket NOC "feeder putus" bertipe `noc` dengan `payload.nodeId` (ODC), `payload.scope = 'feeder'`, dan `payload.odpId` diisi id ODC yang sama supaya kode lama (dispatch, ping, delegasi kru) tetap jalan. Hanya muncul bila ada ODC yang punya cabang; tidak memakai `game.rng` bila tidak ada kandidat. Peluang awal 0,25 dari spawn NOC. Hadiah naik sesuai jumlah ODP terdampak, tenggat sedikit lebih lama.
+
+**Tiang bersama**
+- `pole.cables` (jumlah kabel pemakai) dari `recomputePoleUsage`, dipanggil di `startCable`, `completeWork`, `restoreGame`.
+- Pilihan sisi jalan otomatis memihak sisi dengan tiang bekas terbanyak bila skor bahu jalan seri (`cableRoute` mengembalikan skor kedua sisi).
+- Tombol **Tiang bersama** (`shareExistingPoles` lewat `cableEdits`): radius 30 m, bentang antar tiang ≤ 60 m (`POLE_MAX_SPAN`), tidak menyeberang jalan.
+- Pratinjau menandai tiang yang dipakai bersama dan hemat biayanya.
+
+### Tasks
+
+- [ ] Task 1: Model feeder, core, dan mesin redaman. `network.js`: `FEEDER_CORE_OPTIONS`/`FEEDER_CORE_PRICE`, `TAP_LOSS`, `WEATHER_DB_PER_KM`, ambang tingkat sinyal, `cableCost(kind, meters, mode, cores)`, `linkBudget` menerima `taps` dan `weather` (panggilan lama menghasilkan angka sama). `build.js`: `alongPolyline`, `childrenOf`, `chainOf`, `coresCarried`, `feederTotal`, `poleOfSpot`, `fiberToOdp` kumulatif; `completeWork` menyimpan `trunk`, `cores`, `tap`, `poleId` per `poleSpot` dengan default untuk simpanan lama. `signal.js`: `rxDesign`, `rxEffective`, `tierOf`, `signalBreakdown`. Tes: `tests/feeder-chain.test.mjs`, `tests/signal.test.mjs`; tes lama tetap hijau. Demo: panel ODC/ODP menampilkan "Core terbawa X/Y" dan rincian anggaran redaman dengan tingkatnya.
+- [ ] Task 2: Feeder bisa menyadap ODC atau tiang feeder lain (state dan terminal). `sourceAllowed` untuk sumber ODC/tiang, `routeFromPoint` (kunci cache aman), `cablePlan(game, id, { from, tap, cores })` (trunk, alternatives, savings, coreOptions, pemeriksaan core seluruh rantai, penjaga Rx), pemesanan core lewat pekerjaan berjalan, `startCable`/`completeWork` untuk sadapan, `cableEdits` membawa `from`/`tap`/`cores`. Terminal: `kabel ODC-2 udara dari ODC-1 [TB-004] core 16`. Tes: sadapan lebih murah dari ke data center, kabel 8 core menolak core berlebih, modul splitter baru melewati batas core diblokir, siklus ditolak, edit sadapan tersimpan. Demo: ODC-2 ditarik dari tiang ODC-1 lewat terminal; ODP di bawahnya menampilkan Rx kumulatif.
+- [ ] Task 3: Aturan bongkar dan keamanan rantai. `canDemolish` menolak ODC yang masih punya anak atau pekerjaan feeder anak; `demolishNode` menghapus tiket NOC milik ODC itu; tiang sadap tetap terpakai selama induknya ada. Tes di `demolish.test.mjs` dan simpan/muat dengan rantai serta pekerjaan setengah jalan. Demo: bongkar ODC-1 ditolak, bongkar ODC-2 dulu lalu boleh.
+- [ ] Task 4: Upgrade core (dan udara ke galian). `upgradeFeeder` dengan `work` bertipe `upgrade`; `completeWork` mengganti `cores`/`mode` dan membebaskan tiang lewat `recomputePoleUsage`; `coreBlocker` dan pesan blokir yang menawarkan upgrade; terminal `upgrade ODC-1 48 [galian]`. Tes: biaya dan waktu, kabel lama melayani selama pekerjaan, hanya naik, udara ke galian ditolak bila ada sadapan di tiangnya, pekerjaan tersimpan, sadapan yang tadinya ditolak jadi sah setelah upgrade. Demo: sadapan diblokir karena kabel ODC-1 penuh, upgrade ke 48 core, sadapan berhasil.
+- [ ] Task 5: Tiang bersama. `pole.cables`, pilihan sisi memihak tiang bekas, `shareExistingPoles`, `plan.udara.poles.shared`/`saved`. Tes: tiang bekas dipilih, bentang tidak melebihi batas, tidak menyeberang jalan, biaya turun, edit tersimpan. Demo: jalur kedua sejajar jalur pertama memakai tiang yang sama dan biayanya turun di pratinjau.
+- [ ] Task 6: Interaksi di peta dan tampilan 3D. Panel ODC: daftar sumber (jarak, biaya, hemat, perkiraan Rx dan tingkatnya), pilihan core, mode, tombol Tiang bersama, bagian Upgrade kabel; aksi `cable-source:*`, `cable-cores:*`, `cable-share-poles`, `cable-upgrade:*`. Drag alat 5 boleh berawal/berakhir di tiang feeder udara (hit-test baru); tooltip memakai core aktual dan menyebut hemat. `networkView.js` membaca `tap` (awal kabel di titik tiang, tinggi 7,3 m), pekerjaan upgrade menampilkan pita tumbuh lalu `removeBackbone`+`addBackbone` bila mode berubah, restore dari simpanan meneruskan `tap`, tiang bersama berwarna berbeda. Parameter demo `?autostart=1&demo=1&chain=1`. Tes logika aksi panel, verifikasi browser 390 dan 1280 px. Demo: tarik ODC-2 ke tiang ODC-1, pratinjau menampilkan hemat, tiang bersama, dan tingkat sinyal; kabel tumbuh dari tiang itu.
+- [ ] Task 7: Ketergantungan dan tiket "feeder putus". `dependency.js`; `spawnTicket` memilih tiket feeder putus hanya bila ada ODC dengan cabang (urutan acak lama tetap sama); `availableNocOdp`, `installHouse`, status pelanggan, balon offline, lampu 3D memakai `isLive`; audit semua pemakai `payload.odpId` (`main.js`, `commands.js`, `datacenter.js`, `bubbles.js`, `game.js` termasuk dispatch dan delegasi kru); hadiah naik sesuai ODP terdampak. Tes: urutan acak jaringan tanpa rantai identik, seluruh subtree putus, perbaikan lewat dispatch dan delegasi, penalti, tidak ada tiket tanpa cabang. Demo: feeder ODC-1 putus, ODC-2 dan ODP-nya padam, teknisi dikirim, semuanya menyala lagi.
+- [ ] Task 8: Efek kualitas sinyal ke pelanggan. Bobot pemilihan ODP tiket NOC menurut tingkat; gejala dan penyebab `redaman`; kompensasi di `billDay`; status "lambat" dan percepatan keluhan; `ping`/`traceroute`/`alarms` menampilkan Rx dan packet loss; peringatan di panel tiket/rumah; tabel "Kualitas sinyal" di data center dengan "Lihat di peta". Tes: bobot dan urutan acak identik saat semua sehat, kompensasi benar, tingkat berubah menurut cuaca, penyebab muncul di diagnosis, tiket berulang di jalur yang sama sampai diperbaiki. Demo: rantai ODC-1 ke ODC-3 saat badai menjatuhkan ODP ujung ke kritis dan tiket latensi muncul; upgrade ke galian memperbaikinya.
+- [ ] Task 9: Informasi dan bahasa permainan. Kartu ODC di data center (hulu, cabang, core terbawa, upgrade), minimap menandai ODC mati, Pak Antok mengomentari sadapan/core penuh/sinyal tipis, catatan singkat di materi tutorial bagian feeder dan drop (tanpa langkah tutorial baru). Tes snapshot dan UI data center, `advisor-lines`. Demo: monitoring menampilkan rantai, alarm feeder putus, dan tabel kualitas sinyal.
+- [ ] Task 10: Penyetelan, regresi, dan dokumentasi. Skrip penyetelan mencetak sebaran Rx dan tingkat untuk rantai 1 sampai 4 ODC pada cuaca cerah/hujan/badai; setel ambang tingkat, `TAP_LOSS`, rugi cuaca, harga core, peluang feeder putus, kompensasi, dan biaya upgrade. Perbarui `README.md`, `PLAN.md`, skenario `.shots`. Verifikasi 390 dan 1280 px, kualitas rendah, simpan dan muat. `npm test` dan `npm run build` lulus. Demo: sesi penuh tiga ODC berantai sampai pelanggan terpasang, satu badai menurunkan sinyal, satu feeder putus, satu upgrade, dengan biaya awal jauh lebih rendah daripada semua ODC langsung ke data center.
+
+### Acceptance
+ODC baru dapat menyadap feeder ODC lain (di ODC atau tiang feeder udara) dan rencana kabel menampilkan hemat dibanding jalur ke data center. Core kabel dibatasi dan bisa di-upgrade (termasuk udara ke galian). Redaman kumulatif dihitung dari data center, tiap sadapan menambah rugi, dan kualitas sinyal (sehat/tipis/kritis/mati) memengaruhi tiket NOC, tagihan, status pelanggan, dan diagnosis. Feeder putus mematikan seluruh subtree dan harus diperbaiki. Jalur baru memakai tiang bersama dan biayanya turun. Simpanan lama tetap bisa dimuat, jaringan tanpa rantai berperilaku sama seperti sebelum fitur (cuaca cerah, urutan acak identik), dan `npm test` serta `npm run build` lulus.
+
+### Risiko
+- Ambang sinyal sangat menentukan rasa permainan. Di skala kota ini rantai pendek hampir selalu sehat; redaman terasa pada rantai panjang dan cuaca buruk (disengaja). Task 10 menyetelnya dengan skrip, angkanya konstanta yang mudah diubah.
+- Tiket feeder putus menyentuh banyak tempat yang bergantung pada `payload.odpId`. Mitigasi: audit di awal Task 7 dan tes regresi tiket NOC lama.
+- Upgrade ke galian bisa mematahkan sadapan di tiang. Mitigasi: ditolak selama masih ada anak yang menyadap di tiang itu.
+- Pemilihan ODP berbobot bisa menggeser urutan acak. Mitigasi: kembali ke `pick` biasa saat semua bobot sama, dan tes urutan identik.
+- Pratinjau rute banyak sumber bisa berat. Mitigasi: kandidat dibatasi dan hasil memakai cache rute.
+- Sadapan membuat ekspansi jauh lebih murah dan bisa menggeser keseimbangan. Mitigasi: peluang feeder putus, kompensasi, dan harga core disetel di Task 10.
+
+Di luar (sekarang): berbagi PON antar-ODC, sadapan di tengah feeder galian, sadapan dari kabel distribusi, perawatan konektor sebagai fitur terpisah, menurunkan core, dan mengubah galian ke udara.
+
 ## Update berikutnya: Ekspansi distrik (belum dijadwalkan)
 
 Tujuan: kota yang luas dipakai bertahap. Pemain mulai di **Zona Inti**; distrik di luar tertutup awan dan tidak bisa dipakai sampai diekspansi. Ekspansi membuka rumah, permintaan, dan jalur kabel baru, lalu awan terbuka dengan animasi. Fondasi cloud sea dari Phase 11 dipakai ulang; yang ditambahkan di sini adalah sektor, gating gameplay, dan pembukaan awan per distrik.
@@ -452,3 +537,27 @@ Saat mulai, hanya Zona Inti yang terlihat dan bisa dipakai; di luar itu awan, ti
 - Nama bentrok dengan 4 "wilayah data center". Mitigasi: pakai istilah **Distrik** + arah mata angin, bukan "wilayah".
 
 Di luar (sekarang): membangkitkan gedung baru di tanah kosong, ekspansi antar-kota, jalan baru, menaikkan target level agar ekspansi wajib, dan memperluas BBOX OSM ke kecamatan tetangga (perlu fetch ulang `city.json` dan mengubah `cityFingerprint` simpanan).
+
+## Phase 9 (rencana): Shop, bottom bar tiga tombol, antrean bisa diminimalkan, menara SUTET
+Status: BELUM DIKERJAKAN. Ini rencana yang sudah disetujui; semua kotak masih kosong.
+
+Tujuan: bottom bar tidak lagi menampung semua alat. Alat bangun, kabel, dan perangkat masa depan pindah ke Shop supaya hardware/software baru cukup menambah data katalog, tanpa menata ulang bottom bar. Antrean tiket bisa dikecilkan agar tidak menutupi peta.
+
+Keputusan (hasil tanya jawab):
+- Shop = katalog alat bangun dengan harga, tab per kategori, item terbuka bertahap menurut level. Setelah memilih item, alat aktif dan item dipasang di peta seperti sekarang (uang keluar saat dipasang).
+- Bottom bar tinggal tiga tombol: **Periksa**, **Shop** (tengah), **Terminal**. Pintasan: 1 Periksa, 2 Shop (buka/tutup), 3 Terminal; di dalam Shop angka 1–9 memilih item.
+- Kabel dipecah sesuai dunia nyata: feeder FO 96 core (data center ke ODC), distribusi FO 12 core (ODC ke ODP, mengikuti kapasitas ODC), drop FO 1 core (ODP ke rumah).
+- Menara SUTET: mahal (±Rp 18 jt, bangun 30 dtk oleh kru Lapangan, bongkar mengembalikan 40%). Sumber listrik: ODC dalam radius ±400 m dari menara jadi memakai listrik jaringan, di luar radius memakai genset (±Rp 200 rb/hari, panel ODC menampilkan "Genset"). Penguat backbone: tiang kabel udara di sekitar menara tidak perlu dibangun (bentang antar menara panjang).
+- Level buka: dasar (ODC, ODP, tiang, tiga jenis kabel) di Level 1; menara SUTET di Level 3; semua terbuka di mode bebas dan tantangan.
+- LAN Cat5e/Cat6 dan hardware/software: tampil di Shop sebagai item terkunci "Segera" dengan spesifikasi nyata, belum punya efek. Efeknya (mis. keluhan "lambat" pada paket cepat, skenario NOC/SOC) dirancang di rencana lanjutan setelah alurnya terlihat.
+
+Tugas:
+- [ ] Tugas 1: antrean bisa diminimalkan. Tombol "–" di kepala antrean mengecilkannya jadi chip dengan badge jumlah tiket; klik chip membuka lagi; ukuran diingat (localStorage); terbuka sendiri saat tiket NOC/SOC baru masuk. Hanya desktop (di ponsel antrean sudah berupa sheet). Tes status dan penyimpanan; verifikasi 1280 dan 390 px.
+- [ ] Tugas 2: katalog Shop (state saja). `src/state/shop.js`: definisi item (kategori, harga dari konstanta yang ada dan modifier wilayah, spesifikasi, syarat buka) dan `shopCatalog(game)` yang mengembalikan item terbuka/terkunci beserta alasannya. Tes: buka sesuai level, mode bebas/tantangan semua terbuka, harga mengikuti wilayah.
+- [ ] Tugas 3: bottom bar tiga tombol dan panel Shop. Ubah toolbar di `index.html` dan `hud.js`; panel Shop dengan tab (Jaringan, Kabel, Daya, Hardware & Software) dan kartu item; chip "Alat: ODC · Esc batal"; tombol Shop menampilkan alat aktif. Migrasi semua teks "tekan 2/3/5/6" (hint di `main.js`, teks Kontrol di `hud.js`, `sim/commands.js`, `citizen-flow.js`, `panels.js`). Sorotan tutorial (`.tool[data-tool=...]` di `tutorial-content.js`) diganti: sorot tombol Shop lalu kartu item. Tombol "Bangun ODC" di panel node membuka Shop dengan item terpilih. Verifikasi tutorial penuh tetap bisa diselesaikan, 1280 dan 390 px.
+- [ ] Tugas 4: tiga jenis kabel. Alat "Tarik kabel" dipecah jadi Feeder, Distribusi, Drop. Feeder hanya data center ke ODC, distribusi hanya ODC ke ODP, drop hanya ODP ke rumah; salah sambung memberi pesan jelas. Biaya dan kapasitas memakai konstanta yang ada; G (udara/galian) dan blueprint (`blueprintWanted`) tetap berfungsi. Tes aturan sambungan dan pesan.
+- [ ] Tugas 5: menara SUTET. Node `tower` (rencana, dibangun, jadi) lewat alur `placeNode`/`confirmNode`/kru Lapangan yang sama; disimpan sebagai field tambahan tanpa menaikkan versi simpanan. Efek: listrik ODC (radius), biaya genset di akhir hari (`endDay` + proyeksi di `datacenter.js`), pengurangan tiang di `polePlan`. Model 3D rangka baja di `networkView.js`, label, penanda blueprint, panel node, bongkar dengan dana kembali 40% (peringatan bila ODC akan jadi genset). Baris Pak Antok di `advisor-lines.js`. Tes: daya dalam/luar radius, biaya genset, pengurangan tiang, simpan/muat, bongkar.
+- [ ] Tugas 6: penyatuan. README dan PLAN, teks Kontrol dan tutorial, `npm test` dan `npm run build`, verifikasi browser 1280 dan 390 px.
+
+Risiko: Tugas 3 menyentuh tutorial dan banyak teks panduan (paling mungkin menimbulkan regresi; uji tutorial penuh). Angka (harga menara, radius, biaya genset, level buka) adalah tebakan awal dan baru bisa disetel lewat bermain.
+Di luar: efek LAN Cat5e/Cat6, hardware/software yang bisa dibeli, skenario NOC/SOC baru dari perangkat tersebut.

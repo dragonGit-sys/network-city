@@ -909,21 +909,43 @@ export function createNetworkView(scene, topology) {
   );
   hoverDot.visible = false;
   group.add(hoverDot);
+  // ODC berupa kabinet di tepi jalan, bukan tiang: penandanya kotak seukuran kabinet (lihat buildOdc).
+  const hoverCabinet = new THREE.Group();
+  const cabinetMat = new THREE.MeshBasicMaterial({ color: 0xd7f03a, transparent: true, opacity: 0.45, depthWrite: false });
+  const cabinetEdgeMat = new THREE.LineBasicMaterial({ color: 0xd7f03a, transparent: true, opacity: 0.95 });
+  const cabinetGeo = new THREE.BoxGeometry(2.4, 2.4, 1.3);
+  cabinetGeo.translate(0, 1.2, 0);
+  hoverCabinet.add(new THREE.Mesh(cabinetGeo, cabinetMat), new THREE.LineSegments(new THREE.EdgesGeometry(cabinetGeo), cabinetEdgeMat));
+  hoverCabinet.visible = false;
+  group.add(hoverCabinet);
 
-  /** Penanda posisi pasang di bawah kursor; radius 0 = tanpa lingkar (ODC/tiang biasa). */
-  function setHover(spot, radius = ODP_RADIUS, ok = true) {
+  /**
+   * Penanda posisi pasang di bawah kursor; radius 0 = tanpa lingkar (ODC/tiang biasa).
+   * `kind` 'odc' = kotak kabinet menghadap jalan, selain itu tiang.
+   */
+  function setHover(spot, radius = ODP_RADIUS, ok = true, kind = 'pole') {
     if (!spot) {
       hoverRing.visible = false;
       hoverDot.visible = false;
+      hoverCabinet.visible = false;
       return;
     }
     const color = ok ? 0xd7f03a : DANGER;
     hoverRing.material.color.setHex(color);
     hoverDot.material.color.setHex(color);
+    cabinetMat.color.setHex(color);
+    cabinetEdgeMat.color.setHex(color);
     hoverRing.visible = radius > 0;
     hoverRing.position.set(spot.x, 0.6, spot.z);
-    hoverDot.visible = true;
-    hoverDot.position.set(spot.x, 4, spot.z);
+    const cabinet = kind === 'odc';
+    hoverCabinet.visible = cabinet;
+    hoverDot.visible = !cabinet;
+    if (cabinet) {
+      hoverCabinet.position.set(spot.x, 0, spot.z);
+      hoverCabinet.rotation.y = spot.rot ?? 0;
+    } else {
+      hoverDot.position.set(spot.x, 4, spot.z);
+    }
   }
 
   let selectedId = null;

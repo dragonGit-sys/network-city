@@ -1915,8 +1915,8 @@ function handleDrag(x, y) {
   }
   const point = groundAt(x, y);
   if (!point) return;
-  const spot = snapToRoad(topology, point.x, point.z);
-  view.setHover(spot ?? point, dragging.kind === 'odp' ? ODP_RADIUS : 0, Boolean(spot));
+  const spot = snapToRoad(topology, point.x, point.z, dragging.kind, dragging.id);
+  view.setHover(spot ?? point, dragging.kind === 'odp' ? ODP_RADIUS : 0, Boolean(spot), dragging.kind);
   if (!spot) return;
   const result = moveNode(game, dragging.id, point.x, point.z);
   if (!result.ok) return;
@@ -1987,8 +1987,8 @@ function handleHover(x, y) {
       view.setHover(null);
       return;
     }
-    const spot = snapToRoad(topology, point.x, point.z);
-    view.setHover(spot ?? point, tool === 'odp' ? ODP_RADIUS : 0, Boolean(spot));
+    const spot = snapToRoad(topology, point.x, point.z, tool);
+    view.setHover(spot ?? point, tool === 'odp' ? ODP_RADIUS : 0, Boolean(spot), tool);
     if (tool === 'odp' && spot) hud.setHint(`Di sini: ${reachAt(topology, spot.x, spot.z)} rumah dalam jangkauan · klik untuk menaruh tiang ODP`, { transient: true });
     return;
   }
