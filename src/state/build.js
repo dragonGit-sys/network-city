@@ -11,8 +11,10 @@ import { findPath, pathToPoints } from '../sim/pathfind.js';
 import { regionMods } from './regions.js';
 import { workFactor, claimCrew, releaseCrew } from './crew.js';
 import { snapToRoad, recomputeCoverage, reachAt } from './topology.js';
+import { signalBreakdown } from './signal.js';
 import { FOOTPRINT, pathMeters } from './siting.js';
 import { cableCenterline, offsetCenterline } from './cable-graph.js';
+import { TOWER_COST, TOWER_SECONDS, TOWER_RADIUS, TOWER_REFUND_RATE, TOWER_SPAN_RADIUS, builtTowers } from './power.js';
 import {
   OLT_PON_PORTS,
   FEEDER_CORES,
@@ -26,16 +28,21 @@ import {
   POLE_COST,
   POLE_SPACING,
   POLE_REUSE_RADIUS,
+  POLE_SHARE_RADIUS,
+  POLE_MAX_SPAN,
   cableCost,
   cableSeconds,
+  FEEDER_CORE_OPTIONS,
+  FEEDER_CORE_PRICE,
+  SIGNAL_DEAD,
 } from './network.js';
 
-export const NODE_COST = { odc: ODC_COST, odp: ODP_COST, pole: POLE_COST };
+export const NODE_COST = { odc: ODC_COST, odp: ODP_COST, pole: POLE_COST, tower: TOWER_COST };
 
 /** Harga tiang baru di wilayah ini (Pusat sempit dan Selatan jauh lebih mahal). */
 export const poleCost = (game) => Math.round(POLE_COST * regionMods(game).pole);
 /** Waktu bangun (detik game) setelah dibayar: kabinet dicor/dipasang, tiang ditegakkan. */
-export const BUILD_SECONDS = { odc: 14, odp: 9 };
+export const BUILD_SECONDS = { odc: 14, odp: 9, tower: TOWER_SECONDS };
 const MODE_NAME = { udara: 'kabel udara', galian: 'galian' };
 
 function pushEvent(game, event) {
@@ -223,6 +230,7 @@ export function networkStats(game) {
     odpsFed: odps.filter((o) => o.fed).length,
     ports: { used: odps.reduce((s, o) => s + o.used, 0), total: odps.reduce((s, o) => s + o.ports, 0) },
     poles: t.poles.length,
+    polesShared: t.poles.filter((p) => (p.cables ?? 0) > 1).length,
   };
 }
 
@@ -233,6 +241,7 @@ function nextId(topology, kind) {
   const n = topology.counters[kind];
   if (kind === 'odc') return `ODC-${n}`;
   if (kind === 'odp') return `ODP-${String(n).padStart(2, '0')}`;
+  if (kind === 'tower') return `SUTET-${n}`;
   return `TB-${String(n).padStart(3, '0')}`;
 }
 
@@ -268,6 +277,9 @@ export function placeNode(game, kind, x, z) {
   if (kind === 'odp' && t.odps.some((o) => o.status === 'plan')) {
     return { ok: false, reason: 'Selesaikan atau batalkan rencana tiang ODP yang ada dulu.' };
   }
+  if (kind === 'tower' && t.towers.some((o) => o.status === 'plan')) {
+    return { ok: false, reason: 'Selesaikan atau batalkan rencana menara SUTET yang ada dulu.' };
+  }
 
   const base = {
     id: nextId(t, kind), kind, status: 'plan', x: spot.x, z: spot.z, rot: spot.rot, nodeId: spot.nodeId, fed: false,
@@ -275,8 +287,10 @@ export function placeNode(game, kind, x, z) {
   const node =
     kind === 'odc'
       ? { ...base, splitters: 1, outputsUsed: 0, feeder: null }
-      : { ...base, ports: ODP_SPLIT, used: 0, houses: [], odcId: null, backbone: null, distCore: null };
-  (kind === 'odc' ? t.odcs : t.odps).push(node);
+      : kind === 'tower'
+        ? { ...base, powered: true }
+        : { ...base, ports: ODP_SPLIT, used: 0, houses: [], odcId: null, backbone: null, distCore: null };
+  (kind === 'odc' ? t.odcs : kind === 'odp' ? t.odps : t.towers).push(node);
   t.nodes.set(node.id, node);
   registerObstacle(t, node);
   if (kind === 'odp') recomputeCoverage(t);
@@ -314,6 +328,7 @@ export function cancelPlan(game, id) {
   t.nodes.delete(id);
   t.site?.removeObstacle(id);
   if (node.kind === 'odc') t.odcs = t.odcs.filter((o) => o !== node);
+  else if (node.kind === 'tower') t.towers = t.towers.filter((o) => o !== node);
   else t.odps = t.odps.filter((o) => o !== node);
   invalidateRoutes(game, id);
   if (node.kind === 'odp') recomputeCoverage(t);
@@ -336,20 +351,23 @@ const DEMOLISH_REP_PER_CUSTOMER = 2;
 function recomputePoleUsage(game) {
   const t = game.topology;
   const used = new Set();
+  const cables = new Map();
   const spots = [
     ...t.odcs.map((o) => o.feeder),
     ...t.odps.map((o) => o.backbone),
     ...game.works,
   ].flatMap((info) => info?.poleSpots ?? []);
   for (const s of spots) {
-    if (s.reuseId) {
-      used.add(s.reuseId);
-      continue;
-    }
-    const near = t.poles.find((p) => Math.hypot(p.x - s.x, p.z - s.z) < 0.6);
-    if (near) used.add(near.id);
+    // Jumlah kabel pemakai tiap tiang: 1 = tiang biasa, 2+ = dipakai bersama.
+    const id = s.reuseId ?? t.poles.find((p) => Math.hypot(p.x - s.x, p.z - s.z) < 0.6)?.id ?? null;
+    if (!id) continue;
+    used.add(id);
+    cables.set(id, (cables.get(id) ?? 0) + 1);
   }
-  for (const p of t.poles) p.used = used.has(p.id);
+  for (const p of t.poles) {
+    p.used = used.has(p.id);
+    p.cables = cables.get(p.id) ?? 0;
+  }
 }
 
 /** Pratinjau bongkar untuk UI: boleh atau tidak, alasan, pengembalian dan akibatnya. */
@@ -362,15 +380,35 @@ export function canDemolish(game, id) {
     return { ok: true, kind: 'pole', refund: Math.round(POLE_COST * REFUND_RATE), customers: 0, sla: 0, reputation: 0 };
   }
   const node = t.nodes.get(id);
-  if (!node || (node.kind !== 'odc' && node.kind !== 'odp')) return { ok: false, reason: 'Titik ini tidak bisa dibongkar.' };
+  if (!node || (node.kind !== 'odc' && node.kind !== 'odp' && node.kind !== 'tower')) {
+    return { ok: false, reason: 'Titik ini tidak bisa dibongkar.' };
+  }
   if (node.status === 'plan') return { ok: false, reason: `${id} baru rencana. Pakai Batal.` };
   if (node.status === 'building') return { ok: false, reason: `${id} sedang dibangun.` };
+  if (node.kind === 'tower') {
+    const dariTower = (t.odcs ?? []).filter(
+      (odc) => odc.status === 'built' && Math.hypot(odc.x - node.x, odc.z - node.z) <= TOWER_RADIUS,
+    );
+    return {
+      ok: true,
+      kind: 'tower',
+      refund: Math.round(NODE_COST.tower * TOWER_REFUND_RATE),
+      customers: 0,
+      sla: 0,
+      reputation: 0,
+      powered: dariTower.map((odc) => odc.id),
+    };
+  }
   if (workFor(game, id) || game.works.some((w) => w.from === id)) {
     return { ok: false, reason: `Ada kabel ke/dari ${id} yang sedang dikerjakan. Tunggu selesai.` };
   }
   if (node.kind === 'odc') {
     const deps = t.odps.filter((o) => o.odcId === id).length;
     if (deps) return { ok: false, reason: `${deps} tiang ODP masih tersambung ke ${id}. Bongkar ODP itu dulu.` };
+    const kids = childrenOf(game, id);
+    if (kids.length) {
+      return { ok: false, reason: `${kids.length} ODC masih menyadap feeder ${id} (${kids.join(', ')}). Bongkar sadapannya dulu.` };
+    }
   }
   const customers = node.kind === 'odp' ? node.houses.filter((h) => h.installed).length : 0;
   return {
@@ -425,7 +463,14 @@ export function demolishNode(game, id) {
       if (gone.some((tk) => tk.id === game.activeId)) game.activeId = null;
     }
     t.odps = t.odps.filter((o) => o !== node);
+  } else if (node.kind === 'tower') {
+    t.towers = t.towers.filter((o) => o !== node);
   } else {
+    const gone = game.tickets.filter((tk) => tk.payload?.odcId === id);
+    if (gone.length) {
+      game.tickets = game.tickets.filter((tk) => !gone.includes(tk));
+      if (gone.some((tk) => tk.id === game.activeId)) game.activeId = null;
+    }
     t.odcs = t.odcs.filter((o) => o !== node);
   }
   t.nodes.delete(id);
@@ -613,7 +658,7 @@ export function polePlan(game, points, { side = 0, spots: edited = null } = {}) 
   const site = game.topology.site;
   const spots = [];
   if (edited) {
-    for (const s of edited) spots.push({ x: s.x, z: s.z });
+    for (const s of edited) spots.push({ x: s.x, z: s.z, reuseId: s.reuseId ?? null });
   } else {
     for (const s of poleSpotsAlong(points)) {
       const snapped = snapPoleToShoulder(site, s, side);
@@ -626,6 +671,10 @@ export function polePlan(game, points, { side = 0, spots: edited = null } = {}) 
   }
   const taken = new Set();
   const plan = spots.map((spot) => {
+    if (spot.reuseId) {
+      taken.add(spot.reuseId);
+      return { x: spot.x, z: spot.z, reuseId: spot.reuseId };
+    }
     let reuse = null;
     let bestD = POLE_REUSE_RADIUS;
     for (const pole of game.topology.poles) {
@@ -640,19 +689,43 @@ export function polePlan(game, points, { side = 0, spots: edited = null } = {}) 
     if (reuse) taken.add(reuse.id);
     return reuse ? { x: reuse.x, z: reuse.z, reuseId: reuse.id } : { x: spot.x, z: spot.z, reuseId: null };
   });
-  const fresh = plan.filter((p) => !p.reuseId).length;
-  return { spots: plan, total: plan.length, reused: plan.length - fresh, fresh, cost: fresh * poleCost(game) };
+  // Penguat backbone: kabel udara di dekat menara SUTET menggantung pada menara,
+  // jadi tiangnya tidak perlu dibangun dan tidak dibayar.
+  const towers = builtTowers(game.topology);
+  for (const p of plan) {
+    if (p.reuseId) continue;
+    if (towers.some((tower) => Math.hypot(tower.x - p.x, tower.z - p.z) <= TOWER_SPAN_RADIUS)) p.free = true;
+  }
+  const fresh = plan.filter((p) => !p.reuseId && !p.free).length;
+  // "Dipakai bersama" = tiang milik kabel lain yang sudah ada, bukan tiang kosong.
+  const carriers = new Map(game.topology.poles.map((p) => [p.id, p.cables ?? 0]));
+  const shared = plan.filter((p) => p.reuseId && (carriers.get(p.reuseId) ?? 0) > 0).length;
+  const onTower = plan.filter((p) => p.free).length;
+  return {
+    spots: plan,
+    total: plan.length,
+    reused: plan.length - fresh,
+    fresh,
+    shared,
+    onTower,
+    saved: (plan.length - fresh) * poleCost(game),
+    cost: fresh * poleCost(game),
+  };
 }
 
 /**
  * Sumber yang sah untuk target: data center → ODC (feeder), ODC aktif → ODP
  * (distribusi). Null kalau tidak cocok.
  */
-export function sourceAllowed(game, fromId, targetId) {
+export function sourceAllowed(game, fromId, targetId, { tap = false } = {}) {
   const from = game.topology.nodes.get(fromId);
   const target = game.topology.nodes.get(targetId);
   if (!from || !target) return false;
-  if (target.kind === 'odc') return from.kind === 'pop';
+  if (target.kind === 'odc') {
+    if (from.kind === 'pop') return true;
+    // Feeder sadapan: ODC baru boleh menempel ke feeder ODC lain yang sudah aktif.
+    return tap && from.kind === 'odc' && from.status === 'built' && from.fed;
+  }
   if (target.kind === 'odp') return from.kind === 'odc' && from.status === 'built' && from.fed;
   return false;
 }
@@ -662,12 +735,22 @@ export function sourceAllowed(game, fromId, targetId) {
  * ODC). `from` opsional: sumber yang dipilih pemain lewat drag; tanpa itu
  * dipilih ODC aktif terdekat. Null kalau target tidak butuh kabel.
  */
-export function cablePlan(game, targetId, { from = null } = {}) {
+export function cablePlan(game, targetId, { from = null, tap = null, direct = false, cores = null } = {}) {
   const target = game.topology.nodes.get(targetId);
   if (!target || target.status !== 'built' || target.fed || target.kind === 'pop') return null;
   if (workFor(game, targetId)) return null;
   const isOdc = target.kind === 'odc';
-  if (from && !sourceAllowed(game, from, targetId)) {
+  // Pilihan pemain di panel penawaran (sumber / core) berlaku untuk pratinjau,
+  // tombol bangun, dan pratinjau 3D sekaligus.
+  const choice = game.cableChoice?.[targetId] ?? null;
+  from = from ?? choice?.from ?? null;
+  tap = tap ?? choice?.tap ?? null;
+  cores = cores ?? choice?.cores ?? null;
+  // Suntingan rute menyimpan titik sadapan; rencana ulang harus tetap di tiang itu.
+  // `direct` menghitung rute penuh dari data center tanpa sadapan (dipakai
+  // untuk pembanding hemat), jadi suntingan rute tidak boleh ikut terbaca.
+  tap = direct ? null : (tap ?? game.cableEdits?.[targetId]?.tap ?? null);
+  if (from && !sourceAllowed(game, from, targetId, { tap: Boolean(tap) })) {
     return {
       blocked: isOdc
         ? 'Feeder ODC harus ditarik dari data center.'
@@ -676,7 +759,7 @@ export function cablePlan(game, targetId, { from = null } = {}) {
   }
   // Rute yang sudah diedit pemain (sisi jalan / posisi tiang) dipakai selama sumbernya sama.
   const edit = game.cableEdits?.[targetId] ?? null;
-  const source = from ?? (edit && sourceAllowed(game, edit.from, targetId) ? edit.from : null);
+  const source = from ?? (edit && sourceAllowed(game, edit.from, targetId, { tap: Boolean(tap) }) ? edit.from : null);
   let route = source
     ? routeBetween(game, source, targetId)
     : isOdc
@@ -694,16 +777,66 @@ export function cablePlan(game, targetId, { from = null } = {}) {
   }
   const kind = isOdc ? 'feeder' : 'distribusi';
   const crewFactor = workFactor(game, 'lapangan');
+  const coresPicked = isOdc && FEEDER_CORE_OPTIONS.includes(cores) ? cores : null;
   const plan = {
     kind,
     from: route.from,
     to: targetId,
     meters: route.meters,
+    trunk: 0,
+    tap: null,
+    cores: isOdc ? (coresPicked ?? FEEDER_CORES) : DIST_CORES,
     points: route.points,
     side: route.side ?? 0,
     autoSide,
     edited: Boolean(useEdit && (useEdit.spots || useEdit.side !== autoSide)),
   };
+  // Kabel feeder 8 core tidak muat pohon ODC yang sudah besar.
+  if (isOdc) {
+    const carried = coresCarried(game, targetId);
+    if (carried > plan.cores) {
+      return { ...plan, blocked: `${targetId} butuh ${carried} core, kabel ${plan.cores} core tidak cukup. Pilih core lebih besar.` };
+    }
+  }
+
+  // Sadapan: kabel baru menempel ke feeder induk di satu tiang, jadi hanya
+  // bentang dari tiang itu ke ODC baru yang dibayar dan dibangun.
+  if (tap && isOdc) {
+    if (wouldCycle(game, route.from, targetId)) {
+      return { ...plan, blocked: `${targetId} ada di hulu ${route.from}; sadapan seperti itu membentuk siklus.` };
+    }
+    const parent = game.topology.nodes.get(route.from);
+    const spot = route.from === 'POP' ? null : tapPoint(game, route.from, tap.poleId);
+    if (!spot) return { ...plan, blocked: `Tiang ${tap.poleId ?? '-'} bukan bagian feeder ${route.from}.` };
+    const proj = alongPolyline(route.points, spot);
+    plan.trunk = Math.round(feederLength(game, route.from) - (parent.feeder.meters ?? 0) + feederOffset(parent, spot));
+    plan.meters = Math.max(30, Math.round(route.meters - proj.meters));
+    plan.points = sliceFrom(route.points, proj);
+    plan.tap = { poleId: spot.poleId, x: spot.x, z: spot.z };
+  }
+  // Pilihan core feeder berlaku untuk rute langsung maupun sadapan.
+  if (isOdc) {
+    plan.coreOptions = FEEDER_CORE_OPTIONS.map((c) => ({
+      cores: c,
+      price: FEEDER_CORE_PRICE[c],
+      enough: coresCarried(game, targetId) <= c,
+      selected: c === plan.cores,
+    }));
+  }
+
+  // Kapasitas core: core yang dipakai pohon di bawah target tidak boleh
+  // melebihi core kabel feeder yang menuju target.
+  {
+    const parent = game.topology.nodes.get(route.from);
+    const available = isOdc ? (parent?.feeder?.cores ?? FEEDER_CORES) : FEEDER_CORES;
+    const need = Math.max(1, target.splitters ?? 1);
+    if (isOdc && route.from !== 'POP') {
+      const used = coresCarried(game, route.from);
+      if (used + need > available) {
+        return { ...plan, blocked: `Core feeder ${route.from} habis: ${used}/${available} terpakai, butuh ${need}.` };
+      }
+    }
+  }
 
   // Kapasitas: ODP memakai 1 output splitter 1:4 di ODC (1 core distribusi).
   if (!isOdc) {
@@ -718,20 +851,127 @@ export function cablePlan(game, targetId, { from = null } = {}) {
     }
   }
 
-  const poles = polePlan(game, route.points, { side: plan.side, spots: useEdit?.spots ?? null });
+  const poles = polePlan(game, plan.points, { side: plan.side, spots: tap ? null : (useEdit?.spots ?? null) });
   const extra = plan.module?.cost ?? 0;
   for (const mode of ['udara', 'galian']) {
-    const cable = Math.round(cableCost(kind, route.meters, mode) * regionMods(game).cable);
+    const cable = Math.round(cableCost(kind, plan.meters, mode, plan.cores) * regionMods(game).cable);
     const poleCost = mode === 'udara' ? poles.cost : 0;
     plan[mode] = {
       mode,
       cable,
       poles: mode === 'udara' ? poles : null,
       cost: cable + poleCost + extra,
-      seconds: Math.max(1, Math.round((cableSeconds(route.meters, mode) + (mode === 'udara' ? poles.fresh * 2 : 0)) * crewFactor)),
+      seconds: Math.max(1, Math.round((cableSeconds(plan.meters, mode) + (mode === 'udara' ? poles.fresh * 2 : 0)) * crewFactor)),
     };
   }
+  // Penjaga Rx: rute yang bahkan dengan galian sudah di bawah ambang mati
+  // tidak boleh dibangun; pilih sumber yang lebih dekat.
+  const guard = signalBreakdown({
+    feederKm: (plan.trunk + plan.meters) / 1000,
+    taps: tapsOnPath(game, targetId) + (plan.tap ? 1 : 0),
+    mode: 'galian',
+    weather: 'cerah',
+  });
+  if (guard.design < SIGNAL_DEAD) {
+    return { ...plan, blocked: `Rute ke ${targetId} terlalu panjang: Rx ${guard.design.toFixed(1)} dBm, di bawah ambang mati. Pilih sumber yang lebih dekat.` };
+  }
+  // Angka Rx terbaik (galian, cuaca cerah) supaya panel bisa membandingkan sumber.
+  plan.signal = { design: guard.design, weather: guard.effective, tier: guard.tier, designTier: guard.designTier };
+
+  // Hemat dibanding menarik feeder baru langsung dari data center.
+  if (plan.tap) {
+    const straight = cablePlan(game, targetId, { direct: true, cores: plan.cores });
+    if (straight && !straight.blocked && straight.udara) {
+      plan.savings = {
+        meters: Math.max(0, straight.meters - plan.meters),
+        cost: Math.max(0, straight.udara.cost - plan.udara.cost),
+      };
+    }
+  }
   return plan;
+}
+
+/**
+ * Semua sumber yang sah untuk target, terdekat dulu: data center langsung atau
+ * sadapan di tiang feeder milik ODC aktif lain. Dipakai panel penawaran supaya
+ * pemain bisa memilih sumber sebelum membayar.
+ */
+export function cableSources(game, targetId, { cores = null } = {}) {
+  const target = game.topology.nodes.get(targetId);
+  if (!target || target.kind !== 'odc') return [];
+  const list = [];
+  const push = (plan, label) => {
+    if (!plan) return;
+    list.push({
+      from: plan.from,
+      label,
+      tap: plan.tap,
+      meters: plan.meters,
+      trunk: plan.trunk,
+      blocked: plan.blocked ?? null,
+      cost: plan.udara?.cost ?? null,
+      galian: plan.galian?.cost ?? null,
+      savings: plan.savings ?? null,
+      design: plan.signal?.design ?? null,
+      weather: plan.signal?.weather ?? null,
+      tier: plan.signal?.tier ?? null,
+    });
+  };
+  push(cablePlan(game, targetId, { from: 'POP', cores }), 'Data center langsung');
+  for (const odc of game.topology.odcs) {
+    if (odc.id === targetId || odc.status !== 'built' || !odc.fed) continue;
+    const spots = [...(odc.feeder?.poleSpots ?? [])]
+      .map((spot) => ({ spot, d: Math.hypot(spot.x - target.x, spot.z - target.z) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3);
+    for (const { spot, d } of spots) {
+      push(
+        cablePlan(game, targetId, { from: odc.id, tap: spot, cores }),
+        `Sadap feeder ${odc.id} (tiang ${Math.round(d)} m)`,
+      );
+    }
+  }
+  list.sort((a, b) => (a.blocked ? 1 : 0) - (b.blocked ? 1 : 0) || (a.cost ?? 1e12) - (b.cost ?? 1e12));
+  return list;
+}
+
+/**
+ * Pakai tiang milik kabel lain sepanjang bentang baru bila jaraknya wajar:
+ * tiang lama ≤30 m dari titik rencana, bentang antar tiang ≤ POLE_MAX_SPAN, dan
+ * tidak menyeberang jalan. Hasilnya disimpan sebagai suntingan rute.
+ */
+export function shareExistingPoles(game, targetId) {
+  const { plan, reason } = editablePlan(game, targetId);
+  if (!plan) return { ok: false, reason };
+  if (!plan.udara?.poles) return { ok: false, reason: 'Rute ini tidak memakai tiang.' };
+  if (plan.tap) return { ok: false, reason: 'Sadapan tidak memakai tiang baru: kabelnya menempel di tiang induk.' };
+  const site = game.topology.site;
+  const spots = plan.udara.poles.spots.map((s) => ({ x: s.x, z: s.z }));
+  const taken = new Set();
+  let shared = 0;
+  for (let i = 0; i < spots.length; i += 1) {
+    const prev = i > 0 ? spots[i - 1] : null;
+    let best = null;
+    let bestD = POLE_SHARE_RADIUS;
+    for (const pole of game.topology.poles) {
+      if (taken.has(pole.id)) continue;
+      const d = Math.hypot(pole.x - spots[i].x, pole.z - spots[i].z);
+      if (d > bestD) continue;
+      if (prev && Math.hypot(pole.x - prev.x, pole.z - prev.z) > POLE_MAX_SPAN) continue;
+      if (crossesRoad(site, pole, spots[i])) continue;
+      bestD = d;
+      best = pole;
+    }
+    if (!best) continue;
+    taken.add(best.id);
+    spots[i] = { x: best.x, z: best.z, reuseId: best.id };
+    shared += 1;
+  }
+  if (!shared) return { ok: false, reason: 'Tidak ada tiang lain di dekat rute ini. Tarik kabel udara dulu atau bangun tiang sendiri.' };
+  game.cableEdits ??= {};
+  game.cableEdits[targetId] = { from: plan.from, side: plan.side, spots, tap: null };
+  pushEvent(game, { type: 'cable-edit', targetId });
+  return { ok: true, shared, plan: cablePlan(game, targetId) };
 }
 
 // ---------------------------------------------------------------- edit rute
@@ -766,7 +1006,7 @@ export function moveCablePole(game, targetId, index, x, z) {
   if (!spot) return { ok: false, reason: 'Tidak ada bahu jalan kosong di sini.' };
   spots[index] = { x: spot.x, z: spot.z };
   game.cableEdits ??= {};
-  game.cableEdits[targetId] = { from: plan.from, side: plan.side, spots };
+  game.cableEdits[targetId] = { from: plan.from, side: plan.side, spots, tap: plan.tap ?? null };
   pushEvent(game, { type: 'cable-edit', targetId });
   return { ok: true, spot, plan: cablePlan(game, targetId) };
 }
@@ -793,7 +1033,7 @@ export function workProgress(game, work) {
   };
 }
 
-export function startCable(game, targetId, mode, { from = null } = {}) {
+export function startCable(game, targetId, mode, { from = null, tap = null, cores = null } = {}) {
   if (game.status !== 'playing') return { ok: false, reason: 'Shift belum berjalan.' };
   if (mode !== 'udara' && mode !== 'galian') return { ok: false, reason: 'Pilih kabel udara atau galian.' };
   const target = game.topology.nodes.get(targetId);
@@ -805,7 +1045,7 @@ export function startCable(game, targetId, mode, { from = null } = {}) {
   }
   if (target.fed) return { ok: false, reason: `${targetId} sudah tersambung.` };
   if (workFor(game, targetId)) return { ok: false, reason: `Kabel ke ${targetId} sedang dikerjakan.` };
-  const plan = cablePlan(game, targetId, { from });
+  const plan = cablePlan(game, targetId, { from, tap, cores });
   if (!plan || plan.blocked) return { ok: false, reason: plan?.blocked ?? 'Tidak ada rencana kabel.' };
   const option = plan[mode];
   if (game.money < option.cost) {
@@ -836,6 +1076,9 @@ export function startCable(game, targetId, mode, { from = null } = {}) {
     from: plan.from,
     mode,
     meters: plan.meters,
+    trunk: plan.trunk ?? 0,
+    cores: plan.kind === 'feeder' ? plan.cores : null,
+    tap: plan.tap ?? null,
     points: plan.points,
     poleSpots,
     cost: option.cost,
@@ -860,29 +1103,144 @@ export function startCable(game, targetId, mode, { from = null } = {}) {
   return { ok: true, work };
 }
 
+/**
+ * Naikkan core feeder dan/atau ubah mode udara → galian pada ODC yang sudah
+ * tersambung. Rute, tiang, dan sadapan lama dipakai ulang.
+ */
+export function upgradeFeeder(game, odcId, { cores, mode } = {}) {
+  if (game.status !== 'playing') return { ok: false, reason: 'Shift belum berjalan.' };
+  const odc = game.topology.nodes.get(odcId);
+  if (odc?.kind !== 'odc') return { ok: false, reason: `${odcId} bukan ODC.` };
+  if (!odc.feeder) return { ok: false, reason: `${odcId} belum punya feeder.` };
+  const current = { cores: odc.feeder.cores ?? FEEDER_CORES, mode: odc.feeder.mode };
+  const next = {
+    cores: FEEDER_CORE_OPTIONS.includes(cores) ? cores : current.cores,
+    mode: mode ?? current.mode,
+  };
+  if (next.cores < current.cores) return { ok: false, reason: 'Core hanya bisa dinaikkan, tidak diturunkan.' };
+  if (next.mode !== current.mode && !(current.mode === 'udara' && next.mode === 'galian')) {
+    return { ok: false, reason: 'Mode hanya bisa berubah dari udara ke galian.' };
+  }
+  if (next.cores === current.cores && next.mode === current.mode) {
+    return { ok: false, reason: 'Tidak ada yang perlu ditingkatkan.' };
+  }
+  if (workFor(game, odcId) || game.works.some((w) => w.from === odcId)) {
+    return { ok: false, reason: `Ada pekerjaan kabel aktif di ${odcId}.` };
+  }
+  const cable = Math.max(
+    0,
+    cableCost('feeder', odc.feeder.meters, next.mode, next.cores) - cableCost('feeder', odc.feeder.meters, current.mode, current.cores),
+  );
+  const dig = next.mode === 'galian' && current.mode === 'udara' ? odc.feeder.meters * 4000 : 0;
+  const cost = Math.round((cable + dig) * regionMods(game).cable);
+  if (game.money < cost) return { ok: false, reason: `Kas kurang untuk upgrade feeder (${rupiahText(cost)}).` };
+  spend(game, cost);
+  const seconds = Math.max(20, Math.round(cableSeconds(odc.feeder.meters, next.mode) * workFactor(game, 'lapangan')));
+  const work = {
+    id: `KB-${(game.nextWorkId += 1)}`,
+    kind: 'upgrade',
+    targetId: odcId,
+    from: odc.feeder.from,
+    mode: next.mode,
+    meters: odc.feeder.meters,
+    trunk: odc.feeder.trunk ?? 0,
+    cores: next.cores,
+    tap: odc.feeder.tap ?? null,
+    points: odc.feeder.points,
+    poleSpots: [],
+    cost,
+    startAt: game.elapsed,
+    doneAt: game.elapsed + seconds,
+    seconds,
+    crewId: null,
+  };
+  game.works.push(work);
+  work.crewId =
+    claimCrew(game, 'lapangan', { kind: 'kabel', ref: work.id, label: `Upgrade feeder ${odcId}`, doneAt: work.doneAt })?.id ?? null;
+  pushEvent(game, { type: 'work', work });
+  return { ok: true, work, cost };
+}
+
+/** Harga dan waktu upgrade feeder tanpa membelanjakan uang. */
+export function feederUpgradeQuote(game, odcId, { cores, mode } = {}) {
+  const odc = game.topology.nodes.get(odcId);
+  if (odc?.kind !== 'odc' || !odc.feeder) return null;
+  const current = { cores: odc.feeder.cores ?? FEEDER_CORES, mode: odc.feeder.mode };
+  const next = {
+    cores: FEEDER_CORE_OPTIONS.includes(cores) ? cores : current.cores,
+    mode: mode ?? current.mode,
+  };
+  const cable = Math.max(
+    0,
+    cableCost('feeder', odc.feeder.meters, next.mode, next.cores) -
+      cableCost('feeder', odc.feeder.meters, current.mode, current.cores),
+  );
+  const dig = next.mode === 'galian' && current.mode === 'udara' ? odc.feeder.meters * 4000 : 0;
+  const cost = Math.round((cable + dig) * regionMods(game).cable);
+  const seconds = Math.max(20, Math.round(cableSeconds(odc.feeder.meters, next.mode) * workFactor(game, 'lapangan')));
+  return { current, next, cost, seconds, changed: next.cores > current.cores || next.mode !== current.mode };
+}
+
+/** Semua peningkatan feeder yang masuk akal: core lebih besar, atau udara → galian. */
+export function upgradeOffers(game, odcId) {
+  const base = feederUpgradeQuote(game, odcId);
+  if (!base) return [];
+  const list = [];
+  for (const cores of FEEDER_CORE_OPTIONS) {
+    if (cores <= base.current.cores) continue;
+    const quote = feederUpgradeQuote(game, odcId, { cores });
+    list.push({ cores, mode: quote.current.mode, cost: quote.cost, seconds: quote.seconds, label: `Naik ke ${cores} core` });
+  }
+  if (base.current.mode === 'udara') {
+    const quote = feederUpgradeQuote(game, odcId, { mode: 'galian' });
+    list.push({ cores: quote.current.cores, mode: 'galian', cost: quote.cost, seconds: quote.seconds, label: 'Pindah ke galian' });
+  }
+  return list;
+}
+
 /** Dipanggil game.js saat pekerjaan kabel selesai. */
 export function completeWork(game, work) {
   const t = game.topology;
   releaseCrew(game, work.id);
   const target = t.nodes.get(work.targetId);
+
+  // Upgrade mengganti kabel yang sudah ada di rute yang sama: tidak ada tiang
+  // baru dan pelanggan tidak kehilangan layanan.
+  if (work.kind === 'upgrade') {
+    if (target?.feeder) {
+      target.feeder.cores = work.cores;
+      target.feeder.mode = work.mode;
+    }
+    pushEvent(game, { type: 'cable-upgrade', work, node: target });
+    return;
+  }
   const newPoles = [];
-  for (const spot of work.poleSpots) {
-    if (spot.reuseId) continue;
+  const poleIds = work.poleSpots.map((spot) => spot.reuseId ?? null);
+  work.poleSpots.forEach((spot, index) => {
+    if (spot.reuseId || spot.free) return;
     const pole = { id: nextId(t, 'pole'), kind: 'pole', x: spot.x, z: spot.z, used: true };
     t.poles.push(pole);
     registerObstacle(t, pole);
     newPoles.push(pole);
-  }
+    poleIds[index] = pole.id;
+  });
   if (target) {
     target.fed = true;
+    for (const poleId of poleIds) {
+      const pole = poleId ? t.poles.find((p) => p.id === poleId) : null;
+      if (pole) pole.cables = (pole.cables ?? 0) + 1;
+    }
     // poleSpots ikut disimpan: tampilan kabel udara dibangun ulang darinya setelah muat simpanan.
     const info = {
       from: work.from,
       mode: work.mode,
       meters: work.meters,
+      trunk: work.trunk ?? 0,
+      cores: work.cores ?? FEEDER_CORES,
+      tap: work.tap ?? null,
       points: work.points,
       poles: work.poleSpots.length,
-      poleSpots: work.poleSpots.map((s) => ({ x: s.x, z: s.z, reuseId: s.reuseId ?? null })),
+      poleSpots: work.poleSpots.map((s, i) => ({ x: s.x, z: s.z, reuseId: s.reuseId ?? null, free: s.free ?? false, poleId: poleIds[i] })),
     };
     if (work.kind === 'feeder') target.feeder = info;
     else target.backbone = info;
@@ -895,12 +1253,176 @@ export function completeWork(game, work) {
 }
 
 /**
- * Meter fiber dari OLT sampai ODP (feeder + distribusi), untuk anggaran daya.
- * Rumah menambah drop-nya sendiri.
+ * Meter fiber dari OLT ke sebuah ODC, termasuk trunk di atas ODC induknya.
+ * ODC tanpa induk (feeder langsung dari data center) = panjang feedernya.
+ */
+export function feederLength(game, odcId, seen = new Set()) {
+  if (!odcId || odcId === 'POP' || seen.has(odcId)) return 0;
+  seen.add(odcId);
+  const odc = game.topology.nodes.get(odcId);
+  if (!odc?.feeder) return 0;
+  // `trunk` sadapan sudah mengukur dari OLT ke titik sadap, jadi jangan
+  // menambahkan panjang induk sekali lagi.
+  const base = (odc.feeder.trunk ?? 0) > 0 ? odc.feeder.trunk : feederLength(game, odc.feeder.from, seen);
+  return base + (odc.feeder.meters ?? 0);
+}
+
+/** ODC anak (feeder.from) ditambah feeder yang sedang ditarik dari ODC ini. */
+export function childrenOf(game, id) {
+  const out = new Set();
+  for (const odc of game.topology.odcs) if (odc.feeder?.from === id) out.add(odc.id);
+  for (const work of game.works) if (work.kind === 'feeder' && work.from === id) out.add(work.targetId);
+  return [...out];
+}
+
+/** Rantai ODC → induk → … sampai data center. */
+export function chainOf(game, id, seen = new Set()) {
+  const chain = [];
+  let cur = id;
+  while (cur && cur !== 'POP' && !seen.has(cur) && chain.length < 32) {
+    seen.add(cur);
+    chain.push(cur);
+    cur = game.topology.nodes.get(cur)?.feeder?.from ?? null;
+  }
+  return chain;
+}
+
+/** Sadapan akan membentuk siklus bila sumbernya berada di hilir target. */
+export function wouldCycle(game, fromId, targetId) {
+  return chainOf(game, fromId).includes(targetId);
+}
+
+/** Sinyal efektif sebuah ODP (null bila belum tersambung). */
+export function odpSignal(game, odp) {
+  if (!odp?.fed) return null;
+  const fiber = fiberToOdp(game, odp);
+  const odcId = odp.odcId;
+  return signalBreakdown({
+    feederKm: fiber.feeder / 1000,
+    distKm: fiber.dist / 1000,
+    dropKm: 0,
+    taps: odcId ? tapsOnPath(game, odcId) : 0,
+    mode: odcId ? pathMode(game, odcId) : 'udara',
+    weather: game.weather?.kind ?? 'cerah',
+  });
+}
+
+/** Jumlah sadapan di rantai feeder sebuah ODC. */
+export function tapsOnPath(game, odcId) {
+  return chainOf(game, odcId).filter((id) => game.topology.nodes.get(id)?.feeder?.tap).length;
+}
+
+/** Mode kabel jalur: galian bila ada satu segmen galian, karena cuaca tidak lagi relevan. */
+export function pathMode(game, odcId) {
+  const segments = chainOf(game, odcId).map((id) => game.topology.nodes.get(id)?.feeder?.mode);
+  return segments.includes('galian') ? 'galian' : 'udara';
+}
+
+/**
+ * Core feeder yang dipakai di bawah satu ODC: modul splitter ODC ini + semua
+ * turunannya (satu modul splitter = satu core/PON).
+ */
+export function coresCarried(game, id, seen = new Set()) {
+  if (!id || seen.has(id)) return 0;
+  seen.add(id);
+  const node = game.topology.nodes.get(id);
+  if (!node) return 0;
+  let cores = node.kind === 'odc' ? (node.splitters ?? 0) : 0;
+  for (const child of childrenOf(game, id)) cores += Math.max(1, coresCarried(game, child, seen));
+  return cores;
+}
+
+/** Tiang nyata di balik satu titik rencana (dipakai ulang atau baru). */
+export function poleOfSpot(game, spot) {
+  if (!spot) return null;
+  if (spot.reuseId) return game.topology.poles.find((p) => p.id === spot.reuseId) ?? null;
+  let best = null;
+  let bestD = 3;
+  for (const pole of game.topology.poles) {
+    const d = Math.hypot(pole.x - spot.x, pole.z - spot.z);
+    if (d <= bestD) {
+      bestD = d;
+      best = pole;
+    }
+  }
+  return best;
+}
+
+/**
+ * Proyeksi satu titik ke polyline rute: indeks segmen, t (0..1), jarak ke
+ * garis, dan meter dari ujung awal rute.
+ */
+export function alongPolyline(points = [], point) {
+  let best = { index: 0, t: 0, distance: Infinity, meters: 0 };
+  let run = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len2 = dx * dx + dz * dz;
+    const len = Math.sqrt(len2);
+    let t = len2 ? ((point.x - a.x) * dx + (point.z - a.z) * dz) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(point.x - (a.x + dx * t), point.z - (a.z + dz * t));
+    if (d < best.distance) best = { index: i, t, distance: d, meters: run + len * t };
+    run += len;
+  }
+  return best;
+}
+
+/** Panjang geometri polyline. */
+export function polylineLength(points = []) {
+  let total = 0;
+  for (let i = 1; i < points.length; i += 1) total += Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
+  return total;
+}
+
+/**
+ * Meter kabel dari pangkal feeder ke satu titik di badannya. Polyline bisa
+ * sedikit lebih panjang dari `meters` (offset bahu jalan), jadi diskalakan
+ * supaya tidak pernah melebihi panjang feeder.
+ */
+export function feederOffset(odc, spot) {
+  const feeder = odc?.feeder;
+  if (!feeder?.points?.length) return 0;
+  const length = polylineLength(feeder.points);
+  if (length < 1) return 0;
+  const at = alongPolyline(feeder.points, spot).meters;
+  return Math.round((feeder.meters ?? 0) * Math.max(0, Math.min(1, at / length)));
+}
+
+/** Tiang pemilik satu titik sadapan di feeder sebuah ODC. */
+export function tapPoint(game, odcId, poleId) {
+  const odc = game.topology.nodes.get(odcId);
+  const spots = odc?.feeder?.poleSpots;
+  if (!spots?.length) return null;
+  for (const spot of spots) {
+    const pole = poleOfSpot(game, spot);
+    const id = pole?.id ?? spot.poleId ?? null;
+    if (!poleId || id === poleId) return { ...spot, poleId: id };
+  }
+  return null;
+}
+
+/** Potong polyline mulai dari titik proyeksi ke ujungnya. */
+export function sliceFrom(points = [], proj) {
+  const at = { ...proj };
+  const index = Math.max(1, Math.min(points.length - 1, at.index));
+  const a = points[index - 1];
+  const b = points[index];
+  const t = Math.max(0, Math.min(1, at.t ?? 0));
+  const head = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+  return [head, ...points.slice(index)];
+}
+
+/**
+ * Meter fiber dari OLT sampai ODP (feeder berantai + distribusi), untuk
+ * anggaran daya. Rumah menambah drop-nya sendiri.
  */
 export function fiberToOdp(game, odp) {
   const odc = game.topology.nodes.get(odp?.odcId);
-  return { feeder: odc?.feeder?.meters ?? 0, dist: odp?.backbone?.meters ?? 0 };
+  return { feeder: odc ? feederLength(game, odc.id) : 0, dist: odp?.backbone?.meters ?? 0 };
 }
 
 export { DIST_CORES, FEEDER_CORES, ODC_SPLIT, ODP_SPLIT, OLT_PON_PORTS };

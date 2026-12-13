@@ -23,6 +23,7 @@ export const FILTERS = [
 
 const STATUS_LABEL = { aktif: 'Aktif', putus: 'Putus', lambat: 'Lambat', telat: 'Telat bayar' };
 const LEVEL_LABEL = { normal: 'Normal', waspada: 'Waspada', insiden: 'Insiden' };
+const TIER_LABEL = { sehat: 'Sehat', tipis: 'Tipis', kritis: 'Kritis', mati: 'Mati' };
 /** Daftar pelanggan dibatasi supaya DOM tetap ringan di jaringan besar. */
 export const ROW_LIMIT = 150;
 
@@ -166,6 +167,8 @@ export function dashboardHtml(snap) {
         ${gauge('Uplink', `${(m.uplink.mbps / 1000).toFixed(2)} / ${m.uplink.capacity / 1000} Gbps`, m.uplink.mbps, m.uplink.capacity, m.uplink.pct > 80 ? 'warn' : '')}
         ${gauge('Port rumah', `${snap.stats.ports.used}/${snap.stats.ports.total}`, snap.stats.ports.used, snap.stats.ports.total)}
         ${gauge('Tiang ODP aktif', `${snap.stats.odpsFed}/${snap.stats.odps}`, snap.stats.odpsFed, Math.max(1, snap.stats.odps))}
+        ${snap.power ? gauge('ODC bertenaga menara', `${snap.power.powered}/${Math.max(1, snap.power.odcs)}`, snap.power.powered, Math.max(1, snap.power.odcs), snap.power.unpowered ? 'warn' : '') : ''}
+        ${snap.power ? `<p class="dc-note">${snap.power.towers} menara SUTET · radius ${snap.power.radius} m · genset ${snap.power.gensetLabel}/hari${snap.power.planned ? ` · ${snap.power.planned} menara masih rencana` : ''}</p>` : ''}
       </section>
     </div>`;
 }
@@ -235,7 +238,13 @@ export function revenueHtml(snap) {
 }
 
 function odcCard(odc) {
-  const state = odc.status === 'building' ? ['Dibangun', 'warn'] : odc.fed ? ['Feeder aktif', 'ok'] : ['Belum ada feeder', 'bad'];
+  const state = odc.feederCut
+    ? ['Feeder putus', 'bad']
+    : odc.status === 'building'
+      ? ['Dibangun', 'warn']
+      : odc.fed
+        ? ['Feeder aktif', 'ok']
+        : ['Belum ada feeder', 'bad'];
   const odps = odc.odps.length
     ? odc.odps
         .map(
@@ -244,11 +253,19 @@ function odcCard(odc) {
         )
         .join('')
     : '<span class="dc-faint">Belum ada tiang ODP</span>';
-  return `<article class="dc-odc">
+  const upstream = odc.upstream ?? 'POP';
+  const cut = odc.feederCut
+    ? `<p class="dc-note" data-tone="bad">Feeder ${esc(upstream)} → ${esc(odc.id)} putus · ${odc.feederCut.houses} pelanggan padam. ${go(`ticket:${odc.feederCut.id}`, 'Buka alarm')}</p>`
+    : '';
+  return `<article class="dc-odc" data-live="${odc.live}">
     <header><h4>${esc(odc.id)}</h4><span class="dc-pill" data-tone="${state[1]}">${state[0]}</span>${go(`node:${odc.id}`, 'Lihat di peta')}</header>
+    ${cut}
     <dl class="dc-facts dc-facts-tight">
+      <div><dt>Hulu</dt><dd>${esc(upstream)}${odc.tap ? ' · sadap' : ''}</dd></div>
       <div><dt>Feeder</dt><dd>${odc.feederMeters ? `${odc.feederMeters} m ${esc(odc.feederMode ?? '')}` : '—'}</dd></div>
-      <div><dt>Core feeder</dt><dd>${odc.coresUsed}/${odc.cores}</dd></div>
+      <div><dt>Cabang</dt><dd>${odc.branches}</dd></div>
+      <div><dt>Core terpakai</dt><dd>${odc.coresUsed}/${odc.cores}</dd></div>
+      <div><dt>Core mengalir</dt><dd>${odc.carried}</dd></div>
       <div><dt>Modul splitter</dt><dd>${odc.modules}/${odc.maxModules}</dd></div>
       <div><dt>Output</dt><dd>${odc.outputsUsed}/${odc.outputs}</dd></div>
       <div><dt>Pelanggan</dt><dd>${odc.customers}</dd></div>
@@ -266,10 +283,23 @@ export function monitorHtml(snap) {
     ? `<ul class="dc-attn">${m.alarms
         .map(
           (a) =>
-            `<li data-tone="warn"><span><b>${esc(a.odpId)}</b> ${a.symptom === 'los' ? 'link putus' : 'latensi tinggi'} · sisa ${countdown(a.left)}</span>${go(`ticket:${a.id}`, 'Buka alarm')}</li>`,
+            `<li data-tone="warn"><span><b>${esc(a.feeder ? `${a.odcId} FEEDER` : a.odpId)}</b> ${
+              a.feeder ? `putus · ${a.houses} pelanggan padam` : a.symptom === 'los' ? 'link putus' : 'latensi tinggi'
+            } · sisa ${countdown(a.left)}</span>${go(`ticket:${a.id}`, 'Buka alarm')}</li>`,
         )
         .join('')}</ul>`
     : '<p class="dc-empty">Tidak ada alarm NOC.</p>';
+  const signalRows = (m.signal ?? []).length
+    ? `<table class="dc-table dc-signal">
+        <thead><tr><th scope="col">ODP</th><th scope="col">ODC</th><th scope="col">Rx</th><th scope="col">Panjang</th><th scope="col">Pelanggan</th><th scope="col">Status</th></tr></thead>
+        <tbody>${m.signal
+          .map(
+            (s) =>
+              `<tr data-tier="${s.tier}"><td><button class="dc-go" type="button" data-dc-go="node:${esc(s.odpId)}">${esc(s.odpId)}</button></td><td>${esc(s.odcId ?? '—')}</td><td>${s.rx != null ? `${s.rx.toFixed(1)} dBm` : '—'}</td><td>${s.meters} m</td><td>${s.customers}</td><td>${esc(TIER_LABEL[s.tier] ?? s.tier)}</td></tr>`,
+          )
+          .join('')}</tbody>
+      </table>`
+    : '<p class="dc-empty">Belum ada ODP terpasang untuk diukur.</p>';
   const threats = m.threats.length
     ? `<ul class="dc-attn">${m.threats
         .map((t) => `<li data-tone="bad"><span><b>${esc(t.label)}</b> · sisa ${countdown(t.left)}</span>${go(`ticket:${t.id}`, 'Tangani')}</li>`)
@@ -309,6 +339,10 @@ export function monitorHtml(snap) {
       <h3 id="dc-h-nav">Navigasi jaringan</h3>
       <div class="dc-navrow">${nav}</div>
       ${m.odcs.length ? `<div class="dc-odcs">${m.odcs.map(odcCard).join('')}</div>` : '<p class="dc-empty">Belum ada ODC. Bangun ODC pertama dari data center ini.</p>'}
+    </section>
+    <section class="dc-panel" aria-labelledby="dc-h-sig">
+      <h3 id="dc-h-sig">Kualitas sinyal <small>redaman rencana</small></h3>
+      ${signalRows}
     </section>`;
 }
 

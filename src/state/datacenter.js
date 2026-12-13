@@ -11,12 +11,15 @@
  */
 import { citizenFor, planOf, PLANS, PLAN_ORDER } from './citizens.js';
 import { marketingSnapshot } from './marketing.js';
-import { ponUsed, odcCapacity, networkStats } from './build.js';
+import { ponUsed, odcCapacity, networkStats, odpSignal, childrenOf, coresCarried, fiberToOdp } from './build.js';
+import { isLive, affectedOdps } from './dependency.js';
 import { DAILY_OPEX, SOC_PLAYBOOK } from './game.js';
 import { rulesFor } from './levels.js';
 import { crewDailyCost, crewSnapshot } from './crew.js';
 import { WEATHER_NAME } from './weather.js';
 import { OLT_PON_PORTS, FEEDER_CORES, ODC_MAX_SPLITTERS } from './network.js';
+import { powerSummary } from './power.js';
+import { SERVICE_REBATE, SERVICE_STATUS } from './signal.js';
 import { clamp, clockLabel, rupiah, rupiahShort, countdown } from '../util/format.js';
 
 /** Kapasitas uplink data center (Mbps). */
@@ -74,15 +77,37 @@ const SEVERITY = { putus: 0, lambat: 1, telat: 2, aktif: 3 };
 
 /** Alarm NOC terbuka: id tiket, ODP, gejala, dan sisa waktu. */
 function nocAlarms(game) {
-  return game.tickets
-    .filter((t) => t.state === 'open' && t.type === 'noc')
-    .map((t) => ({
-      id: t.id,
-      odpId: t.payload.odpId,
-      symptom: t.payload.symptom,
-      left: Math.max(0, t.deadline - game.elapsed),
-      dispatched: Boolean(t.payload.dispatched),
-    }));
+  const out = [];
+  for (const t of game.tickets) {
+    if (t.state !== 'open') continue;
+    if (t.type === 'noc') {
+      out.push({
+        id: t.id,
+        odpId: t.payload.odpId,
+        symptom: t.payload.symptom,
+        tier: t.payload.tier ?? 'sehat',
+        cause: t.payload.cause ?? null,
+        left: Math.max(0, t.deadline - game.elapsed),
+        dispatched: Boolean(t.payload.dispatched),
+      });
+    } else if (t.type === 'feeder') {
+      const odps = affectedOdps(game, t.payload.odcId);
+      out.push({
+        id: t.id,
+        odpId: null,
+        odcId: t.payload.odcId,
+        odpIds: odps.map((o) => o.id),
+        feeder: true,
+        symptom: 'los',
+        tier: 'mati',
+        cause: 'feeder',
+        houses: odps.reduce((sum, o) => sum + o.used, 0),
+        left: Math.max(0, t.deadline - game.elapsed),
+        dispatched: Boolean(t.payload.dispatched),
+      });
+    }
+  }
+  return out;
 }
 
 /** Insiden SOC terbuka yang menyasar data center. */
@@ -102,18 +127,36 @@ function socThreats(game) {
 function customersOf(game, alarms) {
   const t = game.topology;
   const lateIds = new Set(game.billing?.pending?.houseIds ?? []);
-  const alarmByOdp = new Map(alarms.map((a) => [a.odpId, a]));
+  const alarmByOdp = new Map();
+  for (const alarm of alarms) {
+    if (alarm.odpId) alarmByOdp.set(alarm.odpId, alarm);
+    for (const odpId of alarm.odpIds ?? []) alarmByOdp.set(odpId, alarm);
+  }
   const rows = [];
   const byPlan = { hemat: 0, keluarga: 0, ngebut: 0 };
   let daily = 0;
   let monthly = 0;
+  let compensation = 0;
   for (const house of t.houses) {
     if (!house.installed) continue;
     const plan = planOf(game, house.id);
     const person = citizenFor(house.id);
     const odp = house.odpId ? t.nodes.get(house.odpId) : null;
     const alarm = alarmByOdp.get(house.odpId);
-    const status = alarm ? (alarm.symptom === 'los' ? 'putus' : 'lambat') : lateIds.has(house.id) ? 'telat' : 'aktif';
+    const live = odp ? isLive(game, odp) : false;
+    const tier = !live ? 'mati' : (odpSignal(game, odp)?.tier ?? 'sehat');
+    // Status pelanggan mengikuti kualitas layanan, bukan cuma ada/tidaknya alarm.
+    const signalStatus = SERVICE_STATUS[tier] ?? 'aktif';
+    const status = signalStatus !== 'aktif'
+      ? signalStatus
+      : alarm
+        ? alarm.symptom === 'los'
+          ? 'putus'
+          : 'lambat'
+        : lateIds.has(house.id)
+          ? 'telat'
+          : 'aktif';
+    compensation += plan.daily * (SERVICE_REBATE[tier] ?? 0);
     byPlan[plan.key] += 1;
     daily += plan.daily;
     monthly += plan.monthly;
@@ -146,6 +189,7 @@ function customersOf(game, alarms) {
     offline: count('putus'),
     slow: count('lambat'),
     late: count('telat'),
+    compensation: Math.round(compensation),
   };
 }
 
@@ -223,10 +267,18 @@ function monitorOf(game, customers, alarms) {
     .map((odc) => {
       const cap = odcCapacity(odc);
       const odps = t.odps.filter((p) => p.odcId === odc.id && p.status !== 'plan');
+      const branches = childrenOf(game, odc.id);
+      const dead = odc.fed && !isLive(game, odc);
       return {
         id: odc.id,
         status: odc.status,
         fed: Boolean(odc.fed),
+        live: !dead,
+        feederCut: alarms.find((a) => a.feeder && a.odcId === odc.id) ?? null,
+        upstream: odc.feeder?.from ?? null,
+        tap: odc.feeder?.tap ?? null,
+        branches: branches.length,
+        branchIds: branches.map((b) => b.id),
         feederMeters: odc.feeder?.meters ?? 0,
         feederMode: odc.feeder?.mode ?? null,
         modules: cap.modules,
@@ -235,10 +287,33 @@ function monitorOf(game, customers, alarms) {
         outputsUsed: cap.outputsUsed,
         coresUsed: cap.feederUsed,
         cores: FEEDER_CORES,
+        carried: odc.fed ? coresCarried(game, odc.id) : 0,
         odps: odps.map((p) => ({ id: p.id, fed: Boolean(p.fed), used: p.used, ports: p.ports, alarm: alarmOdps.has(p.id) })),
         customers: customers.rows.filter((r) => r.odcId === odc.id).length,
       };
     });
+
+  // Kualitas sinyal tiap ODP terpasang: redaman rencana, tingkat, dan pelanggan.
+  const signal = t.odps
+    .filter((p) => p.status !== 'plan' && p.fed)
+    .map((odp) => {
+      const sig = odpSignal(game, odp);
+      const fiber = fiberToOdp(game, odp);
+      return {
+        odpId: odp.id,
+        odcId: odp.odcId ?? null,
+        tier: isLive(game, odp) ? (sig?.tier ?? 'sehat') : 'mati',
+        rx: sig ? Math.round(sig.design * 10) / 10 : null,
+        meters: Math.round(fiber.feeder + fiber.dist),
+        customers: customers.rows.filter((r) => r.odpId === odp.id).length,
+      };
+    })
+    .sort(
+      (a, b) =>
+        SEVERITY[SERVICE_STATUS[b.tier]] - SEVERITY[SERVICE_STATUS[a.tier]] ||
+        (a.rx ?? 0) - (b.rx ?? 0) ||
+        a.odpId.localeCompare(b.odpId),
+    );
 
   const storm = game.weather.kind === 'badai';
   const hot = hour >= 11 && hour <= 15 && game.weather.kind === 'cerah';
@@ -247,8 +322,9 @@ function monitorOf(game, customers, alarms) {
   const tempC = clamp(21.5 + load * 2.5 + (kw - 6) * 0.1 + (hot ? 1.2 : 0), 20, 31);
 
   const threats = socThreats(game);
+  const deadCount = odcs.filter((o) => !o.live).length;
   return {
-    level: threats.length ? 'insiden' : alarms.length ? 'waspada' : 'normal',
+    level: threats.length || deadCount ? 'insiden' : alarms.length ? 'waspada' : 'normal',
     hour,
     load,
     pon: { used: ponTotal, total: OLT_PON_PORTS, slots },
@@ -261,6 +337,8 @@ function monitorOf(game, customers, alarms) {
     },
     weather: { kind: game.weather.kind, name: WEATHER_NAME[game.weather.kind] ?? 'Cerah' },
     odcs,
+    signal,
+    deadOdcs: deadCount,
     odps: { count: stats.odps, fed: stats.odpsFed, ports: stats.ports },
     poles: stats.poles,
     alarms,
@@ -288,6 +366,7 @@ export function dcSnapshot(game) {
     crew: crewSnapshot(game),
     marketing: marketingSnapshot(game),
     stats: networkStats(game),
+    power: powerSummary(game),
   };
 }
 

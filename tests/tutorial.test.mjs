@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildCity } from '../src/world/city.js';
+import { stepGuide } from '../src/ui/tutorial-content.js';
 import { buildTopology, snapToRoad, ODP_RADIUS } from '../src/state/topology.js';
 import {
   createGame,
@@ -240,4 +241,19 @@ test('simpan di tengah tutorial lalu muat: langkah dan tiket latihan berlanjut',
   runUntil(copy, () => stepId(copy) !== 'dist');
   assert.equal(stepId(copy), 'drop');
   finishBuilds(copy);
+});
+
+test('langkah tutorial menuntun lewat Shop: sorot tombol Bangun dan kartu barangnya', () => {
+  const game = tutorialGame();
+  const odc = stepGuide('odc', { game, tool: 'inspect' });
+  assert.match(odc.text, /Shop<\/kbd>|Shop/);
+  assert.match(odc.text, /ODC/);
+  assert.ok(odc.highlight.includes('.tool[data-tool="shop"]'), 'tombol Shop disorot');
+  assert.ok(odc.highlight.includes('[data-action="shop:pick:odc"]'), 'kartu ODC disorot');
+  assert.deepEqual(stepGuide('odc', { game, tool: 'odc' }).highlight, [], 'alat sudah aktif: tanpa sorotan');
+
+  const feat = stepGuide('feeder', { game, tool: 'inspect' });
+  assert.ok(feat.highlight.includes('[data-action="shop:pick:feeder"]'), 'kartu kabel feeder disorot');
+  const drop = stepGuide('drop', { game, tool: 'inspect' });
+  assert.ok(drop.highlight.includes('[data-action="shop:pick:drop"]'), 'kartu kabel drop disorot');
 });

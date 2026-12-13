@@ -15,6 +15,7 @@ import {
   finishBuilds,
 } from '../src/state/game.js';
 import { TUTORIAL_STEPS } from '../src/state/tutorial.js';
+import { TOWER_RADIUS, poweredOdcs } from '../src/state/power.js';
 import { advisorLine, advisorFor, ADVISORS, portraitUrl } from '../src/ui/advisor-lines.js';
 
 const data = JSON.parse(fs.readFileSync(new URL('../public/data/city.json', import.meta.url)));
@@ -313,4 +314,38 @@ test('hasil tantangan: bintang menentukan ekspresi kedua tokoh', () => {
   assert.equal(r('antok', 0).mood, 'sedih');
   assert.match(r('rina', 0, 'SLA jatuh.').text, /SLA jatuh\./);
   assert.doesNotMatch(r('rina', 0, 'SLA jatuh.').text, / {2}/);
+});
+
+test('menara SUTET: Pak Antok menjelaskan daya, radius, dan genset', () => {
+  const game = freshGame();
+  const a = roadSpotAway(game, 200);
+  const node = placeNode(game, 'tower', a.x, a.z).node;
+  const plan = say({ kind: 'node', node }, game);
+  assert.equal(plan.who, 'antok');
+  assert.match(plan.text, new RegExp(`${TOWER_RADIUS} m`), 'rencana menyebut radius tenaga');
+
+  const paid = confirmNode(game, node.id);
+  assert.equal(paid.ok, true, paid.reason);
+  const building = say({ kind: 'node', node: game.topology.nodes.get(node.id) }, game);
+  assert.match(building.text, /rangka baja/);
+
+  finishBuilds(game);
+  const standing = game.topology.nodes.get(node.id);
+  const alone = say({ kind: 'node', node: standing }, game);
+  assert.equal(alone.mood, 'sedih');
+  assert.match(alone.text, /genset/);
+
+  const t = game.topology;
+  const near = [...t.component.ids]
+    .map((id) => t.graph.nodes[id])
+    .filter((n) => n !== a && Math.hypot(n.x - standing.x, n.z - standing.z) < 120)
+    .sort((p, q) => Math.hypot(p.x - standing.x, p.z - standing.z) - Math.hypot(q.x - standing.x, q.z - standing.z))[0];
+  assert.ok(near, 'ada titik jalan dekat menara');
+  const odc = placeNode(game, 'odc', near.x, near.z).node;
+  assert.equal(confirmNode(game, odc.id).ok, true, 'ODC di dalam radius dibangun');
+  finishBuilds(game);
+  assert.ok(poweredOdcs(game).size >= 1, 'ODC menyala dari menara');
+  const fed = say({ kind: 'node', node: game.topology.nodes.get(node.id) }, game);
+  assert.equal(fed.mood, 'bangga');
+  assert.match(fed.text, /1 ODC/, 'menyebut jumlah ODC yang disuplai');
 });

@@ -47,6 +47,7 @@ import {
   delegateTicket,
   cablePlan,
   startCable,
+  upgradeFeeder,
   flipCableSide,
   moveCablePole,
   resetCableEdit,
@@ -60,13 +61,16 @@ import {
   noteConfigHint,
   applyConfigResult,
 } from './state/game.js';
-import { NODE_COST, poleCost, routeToPoint, workFor } from './state/build.js';
+import { NODE_COST, poleCost, routeToPoint, workFor, cableSources, shareExistingPoles } from './state/build.js';
 import { chooseRegion, canChooseRegion } from './state/region-choice.js';
 import { REGIONS, sanitizeRegion } from './state/regions.js';
 import { PRESETS, setPreset, hireCrew, fireCrew } from './state/crew.js';
 import { startPemicu, pemicuLevel, clusterById } from './state/marketing.js';
+import { itemById, itemUnlocked, lockReason, shopCatalog } from './state/shop.js';
+import { TOWER_RADIUS } from './state/power.js';
 import { recordDcVisit } from './state/datacenter.js';
 import { runCommand } from './sim/commands.js';
+import { alarmNodeId, isLive, deadOdps } from './state/dependency.js';
 import { findPath, pathToPoints } from './sim/pathfind.js';
 import { startLoop } from './core/loop.js';
 import { rupiah, rupiahShort, countdown } from './util/format.js';
@@ -211,10 +215,28 @@ function changeSound(mode, { announce = true } = {}) {
   if (announce) hud.toast(SOUND_LABEL[mode][0], SOUND_LABEL[mode][1], '');
 }
 
-const TOOL_KEYS = ['inspect', 'odc', 'odp', 'pole', 'fiber', 'cable', 'terminal'];
+const NODE_TOOLS = ['odc', 'odp', 'pole', 'tower'];
+const CABLE_DRAG_TOOLS = ['feeder', 'distribusi'];
+/** Susunan bottom bar: Periksa (1), Shop (2), Terminal (3). Alat lain dipilih di Shop. */
+const TOOL_KEYS = ['inspect', 'shop', ...NODE_TOOLS, ...CABLE_DRAG_TOOLS, 'drop', 'terminal'];
+/** Nama alat untuk chip "Alat: …". Alat tanpa baris di sini tidak butuh klik peta. */
+const TOOL_LABEL = {
+  odc: 'ODC',
+  odp: 'Tiang ODP',
+  pole: 'Tiang penyangga',
+  tower: 'Menara SUTET',
+  feeder: 'Kabel feeder',
+  distribusi: 'Kabel distribusi',
+  drop: 'Kabel drop',
+};
+let shopTab = 'jaringan';
 const TOOL_HINT = {
-  fiber: () =>
-    `Drag DC → ODC atau ODC → tiang ODP · mode ${cableMode === 'udara' ? 'udara' : 'galian'} (G)`,
+  feeder: () =>
+    `Kabel feeder: drag data center → ODC, atau ODC → ODC (sadap) · mode ${cableMode === 'udara' ? 'udara' : 'galian'} (G)`,
+  distribusi: () =>
+    `Kabel distribusi: drag ODC → tiang ODP · mode ${cableMode === 'udara' ? 'udara' : 'galian'} (G)`,
+  drop: 'Kabel drop: klik rumah bertanda teal untuk memasang · ODP → rumah',
+  tower: `Klik di dekat jalan untuk menaruh menara SUTET (${rupiah(NODE_COST.tower)}) · memberi daya ODC dalam ${TOWER_RADIUS} m`,
   odc: 'Klik di dekat jalan untuk menaruh rencana ODC · drag untuk menggeser · lalu Pasang di panel',
   odp: 'Klik di dekat jalan untuk menaruh tiang ODP · lingkar kuning = jangkauan drop 90 m',
   pole: `Klik di bahu jalan untuk memasang tiang penyangga (${rupiah(NODE_COST.pole)}) · kabel udara memakainya ulang`,
@@ -300,6 +322,9 @@ const tutorialUi = createTutorialUi({
 // Penasihat: Pak Antok (teknik) dan Bu Rina (bisnis) memberi saran saat pemain memeriksa sesuatu.
 const advisor = createAdvisor({ enabled: advisorsEnabled(), onEnabledChange: setAdvisorsEnabled });
 guardLayout();
+
+document.getElementById('tool-chip')?.addEventListener('click', () => setTool('inspect'));
+updateToolChip(tool);
 
 /** Saran penasihat. Selama tutorial, kartu langkah yang memandu, jadi dialog ini diam. */
 function speak(subject, source = 'click') {
@@ -409,7 +434,8 @@ panels = createPanels(document.getElementById('panel'), {
     const result = runCommand(game, raw, {
       topology,
       dispatch: dispatchTechnician,
-      buildCable: (id, mode) => buildCable(id, mode, { quiet: true }),
+      buildCable: (id, mode, opts = {}) => buildCable(id, mode, { quiet: true, ...opts }),
+      upgradeFeeder: (id, opts) => upgradeFeeder(game, id, opts),
     });
     if (result.clear) panels.terminal.clear();
     return result.lines;
@@ -650,6 +676,20 @@ function runDemo() {
     const odp = placeNode(game, 'odp', s.x, s.z).node;
     erect(odp.id);
     buildCable(odp.id, dx > 100 ? 'udara' : 'galian', { quiet: true });
+    finish();
+  }
+  // ?chain=1: ODC kedua disadap dari feeder ODC pertama, lalu satu ODP di bawahnya.
+  if (params.get('chain') === '1') {
+    const t2 = roadNear(330, 250);
+    const odc2 = placeNode(game, 'odc', t2.x, t2.z).node;
+    erect(odc2.id);
+    const source = cableSources(game, odc2.id).find((o) => o.from === odc.id && !o.blocked);
+    if (source) buildCable(odc2.id, 'udara', { quiet: true, from: odc.id, tap: source.tap });
+    finish();
+    const s2 = roadNear(360, 300);
+    const odp3 = placeNode(game, 'odp', s2.x, s2.z).node;
+    erect(odp3.id);
+    buildCable(odp3.id, 'udara', { quiet: true });
     finish();
   }
   // ?build=0.5: satu tiang ODP dan satu kabel berhenti di tengah pengerjaan untuk uji tampilan.
@@ -984,14 +1024,18 @@ function updateNavigation() {
   });
 
   const alarms = new Set(
-    (game?.tickets ?? []).filter((t) => t.state === 'open' && t.type === 'noc').map((t) => t.payload.odpId),
+    (game?.tickets ?? [])
+      .filter((t) => t.state === 'open' && (t.type === 'noc' || t.type === 'feeder'))
+      .flatMap((t) => (t.type === 'feeder' ? t.payload.odpIds : [t.payload.odpId]))
+      .filter(Boolean),
   );
   const ticket = game ? activeTicket(game) : null;
   minimap?.update({
     frame: cameraFrame(),
     odps: topology.odps.filter((o) => o.status === 'built'),
     alarms,
-    active: ticket?.payload?.odpId ?? selectedNodeId,
+    deadOdcs: game ? topology.odcs.filter((o) => o.fed && !isLive(game, o)) : [],
+    active: ticket ? alarmNodeId(ticket) : selectedNodeId,
     pop: topology.pop,
   });
 }
@@ -1066,7 +1110,10 @@ function offerRegion() {
     return;
   }
   regionPending = true;
-  hud.regionCard({ hasNetwork: topology.odcs.length > 0 });
+  hud.regionCard({
+    hasNetwork: topology.odcs.length > 0,
+    level: { no: startLevelNo, name: levelRules(startLevelNo).name },
+  });
 }
 
 function pickRegion(id) {
@@ -1095,7 +1142,7 @@ function offerTeam() {
     return;
   }
   regionPending = true; // kartu tidak boleh ditutup dengan Esc
-  hud.teamCard();
+  hud.teamCard({ level: { no: startLevelNo, name: levelRules(startLevelNo).name } });
 }
 
 function pickTeam(key) {
@@ -1386,8 +1433,13 @@ function rebuildView() {
   }
   for (const work of game.works) view.startWork(work);
   for (const ticket of game.tickets) {
-    if (ticket.state !== 'open' || ticket.type !== 'noc') continue;
-    view.setAlarm(ticket.payload.odpId, true);
+    if (ticket.state !== 'open' || (ticket.type !== 'noc' && ticket.type !== 'feeder')) continue;
+    if (ticket.type === 'feeder') {
+      view.setAlarm(ticket.payload.odcId, true);
+      for (const odpId of ticket.payload.odpIds ?? []) view.setAlarm(odpId, true);
+    } else {
+      view.setAlarm(ticket.payload.odpId, true);
+    }
     // Van yang sedang jalan tidak ikut tersimpan: kirim ulang dari data center.
     if (ticket.payload.delegate) startCrewVan(ticket);
     else if (ticket.payload.dispatched) sendVan(ticket);
@@ -1477,7 +1529,7 @@ function onTutorialStep(event) {
   // Tiket latihan baru langsung disorot di antrean.
   if (event.id === 'ticket' || event.id === 'soc') hud.update(game, { weather: viewport.getWeather() });
   // Percobaan klik rumah butuh alat Periksa; alat ODC dari langkah sebelumnya akan menaruh rencana.
-  if (event.id === 'try-far' && tool !== 'inspect' && tool !== 'cable') setTool('inspect');
+  if (event.id === 'try-far' && tool !== 'inspect' && tool !== 'drop') setTool('inspect');
   if (event.id === 'noc') {
     const id = game.tutorial.tickets.noc;
     if (id) selectTicket(id);
@@ -1519,6 +1571,38 @@ function cycleSpeed() {
   hud.update(game);
 }
 
+function updateToolChip(next) {
+  const shopName = document.getElementById('shop-tool-name');
+  if (shopName) shopName.textContent = next === 'shop' ? 'Tutup' : 'Bangun';
+  const chip = document.getElementById('tool-chip');
+  const text = document.getElementById('tool-chip-text');
+  if (!chip || !text) return;
+  const label = TOOL_LABEL[next];
+  chip.hidden = !label;
+  if (label) text.textContent = `Alat: ${label}`;
+}
+
+/** Barang shop yang punya alat: set alatnya. Modul/upgrade: buka ODC yang sedang terbuka. */
+function pickShopItem(id) {
+  const item = itemById(id);
+  if (!item || !game) return;
+  if (!itemUnlocked(game, item)) {
+    hud.toast(item.name, lockReason(game, item), 'warn');
+    return;
+  }
+  if (item.tool) {
+    setTool(item.tool);
+    return;
+  }
+  const node = selectedNodeId ? topology.nodes.get(selectedNodeId) : null;
+  if (!node || node.kind !== 'odc') {
+    hud.toast(item.name, 'Klik satu ODC di peta, lalu pilih barang ini lagi.', 'warn');
+    return;
+  }
+  selectNode(node.id, false);
+  panels.render({ kind: 'node', node }, buildContext());
+}
+
 function setTool(next) {
   if (!TOOL_KEYS.includes(next)) return;
   tool = next;
@@ -1526,13 +1610,16 @@ function setTool(next) {
   view?.setHover(null);
   view?.clearRoutePreview();
   // Lapisan "data map" jaringan menyala terang saat bekerja dengan kabel, seperti SimCity.
-  view?.setOverlay(next === 'fiber' || next === 'cable' ? 1 : 0.35);
+  view?.setOverlay(CABLE_DRAG_TOOLS.includes(next) || next === 'drop' ? 1 : 0.35);
   hideDragTip();
   sfx.click();
   syncBlueprint();
-  if (next === 'terminal') {
+  updateToolChip(next);
+  if (next === 'shop') {
+    panels.render({ kind: 'shop', tab: shopTab }, buildContext());
+  } else if (next === 'terminal') {
     openTerminal();
-  } else if (next === 'cable') {
+  } else if (next === 'drop') {
     const ticket = activeTicket(game);
     if (ticket?.type === 'rtnet') showTicketArea(ticket);
     else hud.toast('Kabel drop', 'Buka tiket pasang baru dulu, lalu klik rumah bertanda teal.', 'warn');
@@ -1643,7 +1730,7 @@ function selectTicket(id) {
 function handlePick(x, y) {
   if (!game || game.status !== 'playing') return;
 
-  if (tool === 'odc' || tool === 'odp' || tool === 'pole') {
+  if (NODE_TOOLS.includes(tool)) {
     const hit = nodeAt(x, y);
     // Klik rencana yang sudah ada membukanya, bukan menaruh rencana baru.
     if (hit?.node) {
@@ -1724,7 +1811,7 @@ function handleNodeClick(node) {
 
 function handleHouseClick(house) {
   const ticket = ticketForHouse(game, house.id);
-  if (ticket && (tool === 'cable' || tool === 'inspect')) {
+  if (ticket && (tool === 'drop' || tool === 'inspect')) {
     const result = installHouse(game, house.id);
     // Rumah yang belum mau: dialog bujuk dengan promo, bukan sekadar toast penolakan.
     if (result.declined) {
@@ -1782,15 +1869,49 @@ function cableNodeAt(x, y) {
       best = node;
     }
   }
-  return best;
+  if (best) return best;
+  // Tiang feeder: titik sadapan. Kabel baru menempel di tiang ini, bukan di induknya.
+  let pole = null;
+  let poleD = 14;
+  for (const p of topology.poles) {
+    const d = Math.hypot(p.x - point.x, p.z - point.z);
+    if (d < poleD) {
+      poleD = d;
+      pole = p;
+    }
+  }
+  const owner = pole ? feederOwnerOfPole(pole) : null;
+  if (!owner) return null;
+  return { id: `${owner.id}@${pole.id}`, kind: 'pole', poleId: pole.id, tapOf: owner.id, x: pole.x, z: pole.z, fed: true };
+}
+
+/** ODC ber-feeder yang tiangnya dipakai kabel ini (titik sadapan yang sah). */
+function feederOwnerOfPole(pole) {
+  for (const odc of topology.odcs) {
+    if (odc.status !== 'built' || !odc.fed) continue;
+    for (const spot of odc.feeder?.poleSpots ?? []) {
+      if (Math.hypot(spot.x - pole.x, spot.z - pole.z) < 1.5) return odc;
+    }
+  }
+  return null;
 }
 
 /**
  * Pasangan sumber → target dari dua node yang disambung pemain, apa pun arah
  * drag-nya. Mengembalikan {from, target, plan} atau {reason}.
  */
-function cablePairing(a, b) {
+function rawCablePairing(a, b) {
   if (!a || !b || a.id === b.id) return null;
+  // Salah satu ujung adalah tiang feeder: hasilnya sadapan, bukan feeder baru.
+  if (a.kind === 'pole' || b.kind === 'pole') {
+    const pole = a.kind === 'pole' ? a : b;
+    const other = a.kind === 'pole' ? b : a;
+    if (other.kind === 'pop' || other.fed) return { reason: `${other.id} sudah punya sumber.` };
+    if (workFor(game, other.id)) return { reason: `Kabel ke ${other.id} sedang dikerjakan.` };
+    const plan = cablePlan(game, other.id, { from: pole.tapOf, tap: { poleId: pole.poleId } });
+    if (plan && !plan.blocked) return { from: pole, target: other, plan, tap: plan.tap };
+    return { reason: plan?.blocked ?? 'Tiang ini tidak bisa disadap.' };
+  }
   for (const [src, dst] of [[a, b], [b, a]]) {
     if (dst.kind === 'pop' || dst.fed) continue;
     const plan = cablePlan(game, dst.id, { from: src.id });
@@ -1804,6 +1925,19 @@ function cablePairing(a, b) {
   return { reason: plan?.blocked ?? 'Sambungan ini tidak sah.' };
 }
 
+const WRONG_KIND = {
+  feeder: 'Kabel feeder hanya dari data center (atau ODC) ke ODC. Untuk ke tiang ODP pakai Kabel distribusi.',
+  distribusi: 'Kabel distribusi hanya dari ODC ke tiang ODP. Untuk menyambung ODC pakai Kabel feeder.',
+};
+
+/** Alat kabel yang dipakai menentukan jenis kabel yang boleh ditarik. */
+function cablePairing(a, b, wanted = tool) {
+  const pair = rawCablePairing(a, b);
+  if (!pair?.plan || !WRONG_KIND[wanted]) return pair;
+  if (pair.plan.kind !== wanted) return { reason: WRONG_KIND[wanted] };
+  return pair;
+}
+
 function cableTipHtml(pair) {
   const option = pair.plan[cableMode];
   const poles = option.poles;
@@ -1812,9 +1946,9 @@ function cableTipHtml(pair) {
 }
 
 function updateCableDrag(x, y, final = false) {
-  const start = topology.nodes.get(dragging.startId);
+  const start = dragging.start ?? topology.nodes.get(dragging.startId);
   const end = cableNodeAt(x, y);
-  const pair = end && end.id !== start.id ? cablePairing(start, end) : null;
+  const pair = end && end.id !== start?.id ? cablePairing(start, end, dragging.wanted ?? tool) : null;
   dragging.pair = pair?.plan ? pair : null;
   if (final) return;
   const now = performance.now();
@@ -1822,13 +1956,17 @@ function updateCableDrag(x, y, final = false) {
   lastDragPreview = now;
 
   if (pair?.plan) {
-    view.showRoutePreview(pair.plan, cableMode, { valid: true, poles: pair.plan.udara.poles.spots });
+    view.showRoutePreview(pair.plan, cableMode, { valid: true, poles: pair.plan.udara?.poles.spots ?? [] });
     showDragTip(x, y, cableTipHtml(pair), game.money < pair.plan[cableMode].cost ? 'bad' : 'ok');
+    return;
+  }
+  if (start?.kind === 'pole') {
+    showDragTip(x, y, `<b>${start.id}</b><span>Lepas di atas ODC untuk menyadap feeder ${start.tapOf}</span>`, pair?.reason ? 'bad' : '');
     return;
   }
   // Belum di atas target: garis tetap mengikuti jalan sampai ke kursor.
   const point = groundAt(x, y);
-  const free = point ? routeToPoint(game, start.id, point.x, point.z) : null;
+  const free = point && start ? routeToPoint(game, start.id, point.x, point.z) : null;
   if (free) view.showRoutePreview({ ...free, kind: start.kind === 'pop' ? 'feeder' : 'distribusi' }, 'galian', { valid: !pair });
   else view.clearRoutePreview();
   showDragTip(
@@ -1847,23 +1985,23 @@ function finishCableDrag(x, y) {
   view.clearRoutePreview();
   hideDragTip();
   if (!pair) {
-    const start = topology.nodes.get(dragging.startId);
+    const start = dragging.start ?? topology.nodes.get(dragging.startId);
     const end = cableNodeAt(x, y);
-    const why = end && end.id !== start.id ? cablePairing(start, end)?.reason : null;
+    const why = end && end.id !== start?.id ? cablePairing(start, end, dragging.wanted ?? tool)?.reason : null;
     if (why) hud.toast('Kabel tidak ditarik', why, 'bad');
     return;
   }
-  buildCable(pair.target.id, cableMode, { from: pair.from.id });
+  buildCable(pair.target.id, cableMode, { from: pair.plan.from, tap: pair.plan.tap ?? null });
 }
 
 /** Drag: kabel (alat Tarik kabel), atau geser rencana ODC/ODP dan tiang biasa. */
 function handleDragStart(x, y) {
   if (!game || game.status !== 'playing') return false;
-  if (tool === 'fiber') {
+  if (CABLE_DRAG_TOOLS.includes(tool)) {
     const node = cableNodeAt(x, y);
     if (!node) return false;
-    dragging = { kind: 'cable', startId: node.id, pair: null };
-    view.setSelected(node.id);
+    dragging = { kind: 'cable', startId: node.id, start: node, pair: null, wanted: tool };
+    view.setSelected(node.kind === 'pole' ? node.tapOf : node.id);
     return true;
   }
   const hit = nodeAt(x, y);
@@ -2005,13 +2143,13 @@ function handleHover(x, y) {
 
 // ------------------------------------------------------------------ aksi
 
-function dispatchTechnician(odpId) {
+function dispatchTechnician(nodeId) {
   if (!game) return { ok: false, reason: 'Simulasi belum berjalan.' };
-  const odp = topology.nodes.get(odpId);
-  if (!odp) return { ok: false, reason: `${odpId} tidak ada.` };
-  const path = findPath(topology.graph, topology.pop.nodeId, odp.nodeId);
-  if (!path) return { ok: false, reason: `Rute jalan ke ${odpId} tidak ditemukan.` };
-  const result = dispatchTo(game, odpId);
+  const node = topology.nodes.get(nodeId);
+  if (!node) return { ok: false, reason: `${nodeId} tidak ada.` };
+  const path = findPath(topology.graph, topology.pop.nodeId, node.nodeId);
+  if (!path) return { ok: false, reason: `Rute jalan ke ${nodeId} tidak ditemukan.` };
+  const result = dispatchTo(game, nodeId);
   if (!result.ok) return result;
 
   const { ticket } = result;
@@ -2020,15 +2158,27 @@ function dispatchTechnician(odpId) {
   return { ok: true, eta: van.eta, hops: path.length };
 }
 
+/** Matikan alarm di peta untuk tiket NOC, termasuk seluruh subtree feeder putus. */
+function clearAlarm(ticket) {
+  if (ticket.type === 'feeder') {
+    view.setAlarm(ticket.payload.odcId, false);
+    for (const odpId of ticket.payload.odpIds ?? []) view.setAlarm(odpId, false);
+  } else {
+    view.setAlarm(alarmNodeId(ticket), false);
+  }
+  refreshBubbles();
+}
+
 /** Van dari data center ke ODP tiket; tiba = tiket NOC selesai. */
 function sendVan(ticket, path = null) {
-  const odp = topology.nodes.get(ticket.payload.odpId);
-  const route = path ?? (odp ? findPath(topology.graph, topology.pop.nodeId, odp.nodeId) : null);
-  if (!odp || !route) return false;
+  const targetId = alarmNodeId(ticket);
+  const target = topology.nodes.get(targetId);
+  const route = path ?? (target ? findPath(topology.graph, topology.pop.nodeId, target.nodeId) : null);
+  if (!target || !route) return false;
   van.send(pathToPoints(topology.graph, route), {
     onArrive: () => {
       resolveNoc(game, ticket.id);
-      view.pulseAt(odp.x, odp.z, 0x5fd393);
+      view.pulseAt(target.x, target.z, 0x5fd393);
     },
   });
   van.speedMul = weatherModifiers(game.weather).vanSpeedMul;
@@ -2067,8 +2217,8 @@ function delegateFromUi(ticketId) {
   renderPanel();
 }
 
-function buildCable(targetId, mode, { quiet = false, from = null } = {}) {
-  const result = startCable(game, targetId, mode, { from });
+function buildCable(targetId, mode, { quiet = false, from = null, tap = null } = {}) {
+  const result = startCable(game, targetId, mode, { from, tap });
   if (!result.ok) {
     if (!quiet) hud.toast('Kabel gagal ditarik', result.reason, 'bad');
     return result;
@@ -2104,6 +2254,15 @@ function handleAction(action) {
   }
   if (action.startsWith('tool:')) {
     setTool(action.slice(5));
+    return;
+  }
+  if (action.startsWith('shop:tab:')) {
+    shopTab = action.slice('shop:tab:'.length);
+    if (panels.view?.kind === 'shop') panels.render({ kind: 'shop', tab: shopTab }, buildContext());
+    return;
+  }
+  if (action.startsWith('shop:pick:')) {
+    pickShopItem(action.slice('shop:pick:'.length));
     return;
   }
   if (action.startsWith('preview:')) {
@@ -2161,6 +2320,78 @@ function handleAction(action) {
         '',
       );
     }
+    return;
+  }
+  if (action === 'cable-share-poles') {
+    const node = panels.view?.node;
+    if (!node) return;
+    const result = shareExistingPoles(game, node.id);
+    if (!result.ok) {
+      hud.toast('Tidak bisa menumpang tiang', result.reason, 'bad');
+      return;
+    }
+    sfx.click();
+    drainOutbox();
+    renderPanel();
+    showCablePreview(node);
+    const poles = result.plan.udara.poles;
+    hud.toast(
+      'Kabel menumpang tiang yang ada',
+      `${result.shared} tiang bersama · ${poles.fresh} tiang baru · hemat ${rupiah(poles.saved)}`,
+      'ok',
+    );
+    return;
+  }
+  if (action.startsWith('cable-cores:')) {
+    const node = panels.view?.node;
+    const cores = Number(action.slice(12));
+    if (!node || !Number.isFinite(cores)) return;
+    game.cableChoice ??= {};
+    game.cableChoice[node.id] = { ...(game.cableChoice[node.id] ?? {}), cores };
+    sfx.click();
+    renderPanel();
+    showCablePreview(node);
+    const plan = cablePlan(game, node.id);
+    if (plan?.blocked) hud.toast('Core tidak cukup', plan.blocked, 'bad');
+    return;
+  }
+  if (action.startsWith('cable-source:')) {
+    const node = panels.view?.node;
+    if (!node) return;
+    const [from, poleId] = action.slice(13).split('@');
+    const pick = cableSources(game, node.id).find(
+      (s) => s.from === from && (poleId ? s.tap?.poleId === poleId : !s.tap),
+    );
+    if (!pick) return;
+    if (pick.blocked) {
+      hud.toast('Sumber tidak bisa dipakai', pick.blocked, 'bad');
+      return;
+    }
+    game.cableChoice ??= {};
+    game.cableChoice[node.id] = { from: pick.from, tap: pick.tap ?? null, cores: game.cableChoice[node.id]?.cores ?? null };
+    sfx.click();
+    renderPanel();
+    showCablePreview(node);
+    hud.toast(
+      pick.tap ? 'Sumber: sadapan feeder' : 'Sumber: data center',
+      `${pick.label} · ${pick.meters} m · ${rupiah(pick.cost)}${pick.savings ? ` · hemat ${rupiah(pick.savings.cost)}` : ''}`,
+      'ok',
+    );
+    return;
+  }
+  if (action.startsWith('cable-upgrade:')) {
+    const node = panels.view?.node;
+    if (!node) return;
+    const [, cores, mode] = action.split(':');
+    const result = upgradeFeeder(game, node.id, { cores: Number(cores), mode });
+    if (!result.ok) {
+      hud.toast('Upgrade ditolak', result.reason, 'bad');
+      return;
+    }
+    sfx.click();
+    drainOutbox();
+    renderPanel();
+    hud.toast('Upgrade feeder dimulai', `${node.id} → ${cores} core ${mode} · ${rupiah(result.cost)}`, 'warn');
     return;
   }
   if (action === 'dispatch') {
@@ -2321,17 +2552,17 @@ function updateHint() {
     const odc = topology.odcs[0];
     hud.setHint(
       !odc
-        ? 'Langkah 1: tekan 2 (ODC) lalu klik di dekat jalan, tidak jauh dari data center'
+        ? 'Langkah 1: tekan 2 (Shop), pilih ODC, lalu klik di dekat jalan dekat data center'
         : odc.status === 'plan'
           ? `Geser ${odc.id} dengan drag, lalu klik Pasang di panel`
           : odc.status === 'building'
             ? `${odc.id} sedang dibangun kru · ${Math.ceil(buildProgress(game, odc)?.remaining ?? 0)} dtk lagi`
-            : `Tarik feeder: tekan 5 lalu drag dari data center ke ${odc.id} (G ganti udara/galian), atau pakai tombol di panel ${odc.id}`,
+            : `Tarik feeder: buka Shop (2) › Kabel feeder, lalu drag dari data center ke ${odc.id} (G ganti udara/galian), atau pakai tombol di panel ${odc.id}`,
     );
   } else if (!ticket) {
-    hud.setHint('Klik tiket di antrean · 2 ODC · 3 tiang ODP · 4 tiang · 5 tarik kabel (drag) · 6 drop · Space jeda');
+    hud.setHint('Klik tiket di antrean · 2 Shop · 3 Terminal · Esc batal · Space jeda');
   } else if (ticket.type === 'rtnet') {
-    hud.setHint('Tutup rumah ber-tanda dengan tiang ODP (3), drag distribusi dari ODC ke tiang (5), lalu drop (6) ke rumah dengan balon WiFi teal · B = blueprint');
+    hud.setHint('Tutup rumah ber-tanda dengan tiang ODP (Shop › Tiang ODP), drag distribusi dari ODC ke tiang, lalu drop ke rumah dengan balon WiFi teal · B = blueprint');
   } else if (ticket.type === 'noc') {
     hud.setHint(`Terminal: alarms → ping ${ticket.payload.odpId} → dispatch ${ticket.payload.odpId}`);
   } else if (ticket.type === 'config') {
@@ -2634,6 +2865,24 @@ function handleEvent(event) {
       updateHint();
       break;
     }
+    case 'cable-upgrade': {
+      const { work, node } = event;
+      // Kabel lama di rute yang sama diganti: hapus pita, bangun yang baru.
+      if (node) {
+        view.removeBackbone(node.id);
+        view.addBackbone({ ...work, kind: 'feeder' });
+        view.setPoles(topology.poles);
+      }
+      sfx.success();
+      hud.toast(
+        'Upgrade feeder selesai',
+        `${work.targetId} · ${work.cores} core · ${work.mode === 'galian' ? 'galian tanah' : 'kabel udara'}`,
+        'ok',
+      );
+      renderPanel();
+      updateHint();
+      break;
+    }
     case 'first-odc': {
       hud.toast('ODC pertama aktif', 'Warga sekitar mulai minta pasang internet. Cek antrean tiket.', 'warn');
       break;
@@ -2659,13 +2908,14 @@ function handleEvent(event) {
     }
     case 'ticket': {
       const { ticket } = event;
-      if (ticket.type === 'noc') {
-        view.setAlarm(ticket.payload.odpId, true);
+      if (ticket.type === 'noc' || ticket.type === 'feeder') {
+        view.setAlarm(alarmNodeId(ticket), true);
+        if (ticket.type === 'feeder') for (const odpId of ticket.payload.odpIds ?? []) view.setAlarm(odpId, true);
         refreshBubbles();
         sfx.alarm();
       }
-      const tone = ticket.type === 'soc' ? 'bad' : ticket.type === 'noc' ? 'warn' : '';
-      if (ticket.type === 'noc' || ticket.type === 'soc') speak({ kind: 'ticket', ticket }, 'event');
+      const tone = ticket.type === 'soc' ? 'bad' : ticket.type === 'noc' || ticket.type === 'feeder' ? 'warn' : '';
+      if (ticket.type === 'noc' || ticket.type === 'feeder' || ticket.type === 'soc') speak({ kind: 'ticket', ticket }, 'event');
       if (ticket.type === 'rtnet' && !ticket.practice) {
         const person = contactFor(ticket);
         hud.toast(`Tiket baru · ${ticket.id}`, `${person.display} (${person.role}) minta pasang. Buka tiketnya untuk bicara.`, tone);
@@ -2692,10 +2942,7 @@ function handleEvent(event) {
         `${event.ticket.title} · ${event.reward > 0 ? `+${rupiah(event.reward)}` : 'tanpa bonus'}`,
         'ok',
       );
-      if (event.ticket.type === 'noc') {
-        view.setAlarm(event.ticket.payload.odpId, false);
-        refreshBubbles();
-      }
+      if (event.ticket.type === 'noc' || event.ticket.type === 'feeder') clearAlarm(event.ticket);
       if (event.ticket.type === 'rtnet' && !event.ticket.practice) {
         const said = citizens.thanks(event.ticket);
         hud.toast(said.title, said.body, event.ticket.payload.promise?.met === false ? 'warn' : 'ok');
@@ -2716,10 +2963,7 @@ function handleEvent(event) {
       sfx.fail();
       hud.toast('Tiket gagal', event.reason ?? 'Melewati tenggat', 'bad');
       speak({ kind: 'expired', ticket: event.ticket }, 'event');
-      if (event.ticket.type === 'noc') {
-        view.setAlarm(event.ticket.payload.odpId, false);
-        refreshBubbles();
-      }
+      if (event.ticket.type === 'noc' || event.ticket.type === 'feeder') clearAlarm(event.ticket);
       if (panels.view?.kind === 'ticket' && panels.view.ticket.id === event.ticket.id) closePanel();
       refreshCandidates();
       break;
@@ -2925,8 +3169,15 @@ window.addEventListener('keydown', (event) => {
     changeSound(next);
     return;
   }
-  if (/^[1-7]$/.test(event.key)) {
-    setTool(TOOL_KEYS[Number(event.key) - 1]);
+  if (panels.view?.kind === 'shop' && /^[1-9]$/.test(event.key)) {
+    const tabs = shopCatalog(game);
+    const tab = tabs.find((t) => t.id === shopTab) ?? tabs[0];
+    const item = tab?.items[Number(event.key) - 1];
+    if (item) pickShopItem(item.id);
+    return;
+  }
+  if (/^[1-3]$/.test(event.key)) {
+    setTool(['inspect', 'shop', 'terminal'][Number(event.key) - 1]);
     return;
   }
   if (event.key === 't' || event.key === 'T') {

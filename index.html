@@ -354,44 +354,42 @@
       <aside class="queue" id="queue" aria-label="Antrean tiket">
         <div class="queue-head">
           <h2>Antrean</h2>
-          <button class="link-btn" id="queue-close" type="button" aria-label="Tutup antrean">Tutup</button>
+          <div class="queue-head-actions">
+            <button class="link-btn" id="queue-min" type="button" aria-label="Kecilkan antrean" title="Kecilkan antrean">–</button>
+            <button class="link-btn" id="queue-close" type="button" aria-label="Tutup antrean">Tutup</button>
+          </div>
         </div>
         <div class="queue-list" id="queue-list"></div>
         <p class="queue-empty" id="queue-empty">Belum ada tiket. Warga masih tenang.</p>
       </aside>
 
+      <button class="queue-chip" id="queue-chip" type="button" aria-label="Buka antrean tiket" hidden>
+        <span class="queue-chip-icon" data-icon="inspect" data-icon-size="14" aria-hidden="true"></span>
+        <b>Antrean</b>
+        <span class="badge" id="queue-chip-count">0</span>
+      </button>
+
       <section class="panel" id="panel" aria-live="polite" hidden></section>
 
       <div class="toolbar" role="toolbar" aria-label="Alat kerja">
-        <button class="tool" data-tool="inspect" type="button" aria-pressed="true">
+        <button class="tool" data-tool="inspect" type="button" aria-pressed="true" title="Periksa: klik apa pun di peta">
           <span class="tool-icon" data-icon="inspect" aria-hidden="true"></span>
           <span class="tool-text"><b>Periksa</b><i>1</i></span>
         </button>
-        <button class="tool" data-tool="odc" type="button" aria-pressed="false" title="Pasang ODC (kabinet splitter 1:4)">
-          <span class="tool-icon" data-icon="odc" aria-hidden="true"></span>
-          <span class="tool-text"><b>ODC</b><i>2</i></span>
+        <button class="tool" data-tool="shop" type="button" aria-pressed="false" aria-haspopup="dialog" title="Shop: semua yang bisa dipasang dan dibeli">
+          <span class="tool-icon" data-icon="shop" aria-hidden="true"></span>
+          <span class="tool-text"><b id="shop-tool-name">Bangun</b><i>2</i></span>
         </button>
-        <button class="tool" data-tool="odp" type="button" aria-pressed="false" title="Pasang tiang ODP (splitter 1:8)">
-          <span class="tool-icon" data-icon="odp" aria-hidden="true"></span>
-          <span class="tool-text"><b>Tiang ODP</b><i>3</i></span>
-        </button>
-        <button class="tool" data-tool="pole" type="button" aria-pressed="false" title="Pasang tiang penyangga kabel udara">
-          <span class="tool-icon" data-icon="pole" aria-hidden="true"></span>
-          <span class="tool-text"><b>Tiang</b><i>4</i></span>
-        </button>
-        <button class="tool" data-tool="fiber" type="button" aria-pressed="false" title="Tarik kabel feeder/distribusi: drag dari sumber ke tujuan (G ganti udara/galian)">
-          <span class="tool-icon" data-icon="fiber" aria-hidden="true"></span>
-          <span class="tool-text"><b>Tarik kabel</b><i>5</i></span>
-        </button>
-        <button class="tool" data-tool="cable" type="button" aria-pressed="false" title="Tarik kabel drop ke rumah">
-          <span class="tool-icon" data-icon="drop" aria-hidden="true"></span>
-          <span class="tool-text"><b>Drop</b><i>6</i></span>
-        </button>
-        <button class="tool" data-tool="terminal" type="button" aria-pressed="false">
+        <button class="tool" data-tool="terminal" type="button" aria-pressed="false" title="Terminal perintah jaringan (T)">
           <span class="tool-icon" data-icon="terminal" aria-hidden="true"></span>
-          <span class="tool-text"><b>Terminal</b><i>7</i></span>
+          <span class="tool-text"><b>Terminal</b><i>3</i></span>
         </button>
       </div>
+
+      <button class="tool-chip" id="tool-chip" type="button" hidden aria-label="Batalkan alat aktif">
+        <span id="tool-chip-text">Alat: ODC</span>
+        <kbd>Esc</kbd>
+      </button>
 
       <!-- Saran penasihat (di atas) dan panduan langkah (di bawah); keduanya bisa dikecilkan jadi potret. -->
       <div class="guide-stack" id="guide-stack">

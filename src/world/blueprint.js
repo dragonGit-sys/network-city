@@ -7,9 +7,12 @@
  */
 import * as THREE from 'three';
 
-/** Apakah blueprint harus tampil: dikunci pemain, atau alat kabel (5/6) sedang dipakai. */
+/** Alat yang menggambar jaringan di atas kota. Dua nama lama (`fiber`, `cable`) ikut dijaga. */
+export const CABLE_TOOLS = new Set(['feeder', 'distribusi', 'drop', 'fiber', 'cable']);
+
+/** Apakah blueprint harus tampil: dikunci pemain, atau alat kabel sedang dipakai. */
 export function blueprintWanted(locked, tool) {
-  return Boolean(locked) || tool === 'fiber' || tool === 'cable';
+  return Boolean(locked) || CABLE_TOOLS.has(tool);
 }
 
 const COLORS = {
@@ -76,12 +79,13 @@ export function createBlueprint({ viewport, canvas, city, landuse = null, hidden
     odp: new THREE.MeshBasicMaterial({ color: COLORS.odp, depthTest: false, depthWrite: false }),
     odc: new THREE.MeshBasicMaterial({ color: COLORS.odc, depthTest: false, depthWrite: false }),
     pop: new THREE.MeshBasicMaterial({ color: COLORS.pop, depthTest: false, depthWrite: false }),
+    tower: new THREE.MeshBasicMaterial({ color: 0xf2a63f, depthTest: false, depthWrite: false }),
     plan: new THREE.MeshBasicMaterial({ color: COLORS.odp, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }),
   };
 
   function makeMark(node) {
     const g = new THREE.Group();
-    const r = node.kind === 'pop' ? 11 : node.kind === 'odc' ? 7.5 : 5.5;
+    const r = node.kind === 'pop' ? 11 : node.kind === 'odc' ? 7.5 : node.kind === 'tower' ? 9 : 5.5;
     const flat = (geometry, material, y, order) => {
       const m = new THREE.Mesh(geometry, material);
       m.rotation.x = -Math.PI / 2;

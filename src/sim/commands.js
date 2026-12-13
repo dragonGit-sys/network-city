@@ -1,6 +1,17 @@
 import { findPath } from './pathfind.js';
 import { rupiahShort } from '../util/format.js';
 import { SOC_PLAYBOOK, networkStats, odcCapacity } from '../state/game.js';
+import { tapOptions } from '../state/feeder-plan.js';
+import { coresCarried, odpSignal } from '../state/build.js';
+import { alarmNodeId } from '../state/dependency.js';
+
+const signalText = (game, node) => {
+  if (!node || node.kind !== 'odp') return '';
+  const sig = odpSignal(game, node);
+  if (!sig) return '';
+  const loss = sig.tier === 'mati' ? 100 : sig.tier === 'kritis' ? 12 : sig.tier === 'tipis' ? 2 : 0;
+  return `Rx ${sig.effective.toFixed(1)} dBm · loss ${loss}%`;
+};
 
 const HELP = [
   { text: 'Perintah tersedia:', tone: 'dim' },
@@ -8,7 +19,9 @@ const HELP = [
   { text: '  ping <titik>        cek jangkauan, contoh: ping ODP-03', tone: 'dim' },
   { text: '  traceroute <titik>  lacak hop dari POP', tone: 'dim' },
   { text: '  dispatch <titik>    kirim teknisi ke lokasi alarm', tone: 'dim' },
-  { text: '  kabel <odc|odp> <udara|galian>  tarik feeder/distribusi', tone: 'dim' },
+  { text: '  kabel <odc|odp> <udara|galian> [dari <odc> di tiang <id>]', tone: 'dim' },
+  { text: '  sadap <odc>         daftar tiang untuk menyadap feeder', tone: 'dim' },
+  { text: '  upgrade <odc> <8|16|48|96>|galian', tone: 'dim' },
   { text: '  core                kapasitas OLT, feeder, splitter', tone: 'dim' },
   { text: '  lab connect         buka lab konfigurasi RouterOS (butuh npm run lab)', tone: 'dim' },
   { text: '  status              ringkasan jaringan & kas', tone: 'dim' },
@@ -40,14 +53,18 @@ export function runCommand(game, raw, ctx) {
       return { clear: true, lines: [] };
 
     case 'alarms': {
-      const alarms = game.tickets.filter((t) => t.state === 'open' && t.type === 'noc');
+      const alarms = game.tickets.filter((t) => t.state === 'open' && (t.type === 'noc' || t.type === 'feeder'));
       if (!alarms.length) return { lines: [{ text: 'Tidak ada alarm aktif. Jaringan tenang.', tone: 'ok' }] };
       const lines = [{ text: `${alarms.length} alarm aktif:`, tone: 'warn' }];
       for (const ticket of alarms) {
         ticket.payload.diagnosed = true;
         const left = Math.max(0, Math.round(ticket.deadline - game.elapsed));
+        const node = ctx.topology.nodes.get(alarmNodeId(ticket));
+        const sig = signalText(game, node);
+        const feeder = ticket.type === 'feeder' ? `${ticket.payload.odpIds.length} ODP` : '';
+        const label = ticket.type === 'feeder' ? `${ticket.payload.odcId} FEEDER` : ticket.payload.odpId;
         lines.push({
-          text: `  ${ticket.payload.odpId.padEnd(7)} ${ticket.payload.symptom === 'los' ? 'LINK DOWN' : 'HIGH LATENCY'}  ${left}s  ${ticket.id}`,
+          text: `  ${label.padEnd(13)} ${ticket.payload.symptom === 'los' ? 'LINK DOWN' : 'HIGH LATENCY'}  ${left}s  ${sig}${feeder ? ` · ${feeder}` : ''}  ${ticket.id}`,
           tone: 'warn',
         });
       }
@@ -61,9 +78,10 @@ export function runCommand(game, raw, ctx) {
       if (!node) return { lines: [{ text: `Titik ${id} tidak ada di topologi.`, tone: 'bad' }] };
 
       const ticket = game.tickets.find(
-        (t) => t.state === 'open' && t.type === 'noc' && t.payload.odpId === id,
+        (t) => t.state === 'open' && (t.type === 'noc' || t.type === 'feeder') && alarmNodeId(t) === id,
       );
       if (ticket) ticket.payload.diagnosed = true;
+      const sig = signalText(game, node);
 
       if (ticket?.payload.symptom === 'los') {
         return {
@@ -72,8 +90,14 @@ export function runCommand(game, raw, ctx) {
             { text: 'Request timeout for icmp_seq 0', tone: 'bad' },
             { text: 'Request timeout for icmp_seq 1', tone: 'bad' },
             { text: 'Request timeout for icmp_seq 2', tone: 'bad' },
-            { text: '3 packets transmitted, 0 received, 100% packet loss', tone: 'bad' },
-            { text: '→ Link down. Serat putus atau SFP mati. Kirim teknisi.', tone: 'warn' },
+            { text: `3 packets transmitted, 0 received, 100% packet loss${sig ? ` · ${sig}` : ''}`, tone: 'bad' },
+            {
+              text:
+                ticket.type === 'feeder'
+                  ? `→ Feeder ${ticket.payload.odcId} putus: ${ticket.payload.odpIds.length} ODP ikut padam.`
+                  : '→ Link down. Serat putus atau SFP mati. Kirim teknisi.',
+              tone: 'warn',
+            },
           ],
         };
       }
@@ -89,8 +113,8 @@ export function runCommand(game, raw, ctx) {
       const avg = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
       lines.push({
         text: ticket
-          ? `4 packets transmitted, 4 received, avg ${avg} ms — di atas ambang 50 ms.`
-          : `4 packets transmitted, 4 received, 0% packet loss`,
+          ? `4 packets transmitted, 4 received, avg ${avg} ms — di atas ambang 50 ms${sig ? ` · ${sig}` : ''}.`
+          : `4 packets transmitted, 4 received, 0% packet loss${sig ? ` · ${sig}` : ''}`,
         tone: ticket ? 'warn' : 'ok',
       });
       return { lines };
@@ -110,7 +134,9 @@ export function runCommand(game, raw, ctx) {
       }
       if (node.kind === 'odp') {
         const odc = ctx.topology.nodes.get(node.odcId);
-        const ticket0 = game.tickets.find((t) => t.state === 'open' && t.type === 'noc' && t.payload.odpId === id);
+        const ticket0 = game.tickets.find(
+          (t) => t.state === 'open' && (t.type === 'noc' || t.type === 'feeder') && alarmNodeId(t) === id,
+        );
         if (ticket0) ticket0.payload.diagnosed = true;
         const lines = [
           { text: `traceroute ke ${id} (optik):`, tone: 'dim' },
@@ -125,10 +151,29 @@ export function runCommand(game, raw, ctx) {
         }
         return { lines };
       }
+      if (node.kind === 'odc') {
+        const cut = game.tickets.find((t) => t.state === 'open' && t.type === 'feeder' && t.payload.odcId === id);
+        if (cut) cut.payload.diagnosed = true;
+        return {
+          lines: [
+            { text: `traceroute ke ${id} (feeder):`, tone: 'dim' },
+            { text: ' 1  OLT data center', tone: 'dim' },
+            cut
+              ? { text: ` 2  * * *  ${id} tidak menjawab (feeder ${node.feeder?.from ?? 'POP'} putus)`, tone: 'bad' }
+              : {
+                  text: ` 2  ${id}  ${node.feeder?.meters ?? 0} m feeder · ${node.feeder?.cores ?? 0} core`,
+                  tone: 'ok',
+                },
+            cut
+              ? { text: `→ ${cut.payload.odpIds.length} ODP padam. dispatch ${id} untuk kirim teknisi.`, tone: 'warn' }
+              : { text: '→ Feeder sehat; latensi normal.', tone: 'ok' },
+          ],
+        };
+      }
       const path = findPath(game.topology.graph, game.topology.pop.nodeId, node.nodeId);
       if (!path) return { lines: [{ text: 'POP tidak menemukan rute ke titik itu.', tone: 'bad' }] };
       const ticket = game.tickets.find(
-        (t) => t.state === 'open' && t.type === 'noc' && t.payload.odpId === id,
+        (t) => t.state === 'open' && (t.type === 'noc' || t.type === 'feeder') && alarmNodeId(t) === id,
       );
       if (ticket) ticket.payload.diagnosed = true;
       const lines = [{ text: `traceroute ke ${id}, maksimal 30 hop:`, tone: 'dim' }];
@@ -171,13 +216,53 @@ export function runCommand(game, raw, ctx) {
       if (mode !== 'udara' && mode !== 'galian') {
         return { lines: [{ text: 'Mode jalur: udara atau galian.', tone: 'dim' }] };
       }
-      const result = ctx.buildCable(id, mode);
+      const result = ctx.buildCable(id, mode, {
+        from: rest.includes('dari') ? normalizeId(rest[rest.indexOf('dari') + 1] ?? '') : null,
+        tap: rest.includes('tiang') && rest.includes('dari')
+          ? { poleId: (rest[rest.indexOf('tiang') + 1] ?? '').toUpperCase() }
+          : null,
+      });
       if (!result.ok) return { lines: [{ text: result.reason, tone: 'bad' }] };
       const w = result.work;
       return {
         lines: [
-          { text: `${w.kind === 'feeder' ? 'Feeder 96 core' : 'Distribusi 12 core'} ${mode} ${w.meters} m dari ${w.from} → ${id} dimulai.`, tone: 'ok' },
+          {
+            text: `${w.kind === 'feeder' ? `Feeder ${w.cores ?? 96} core` : 'Distribusi 12 core'} ${mode} ${w.meters} m dari ${w.from} → ${id} dimulai${w.trunk ? ` (sadap tiang, trunk ${w.trunk} m)` : ''}.`,
+            tone: 'ok',
+          },
           { text: `Biaya ${rupiahShort(w.cost)} · ${w.poleSpots.length} tiang · selesai ${Math.round(w.seconds)} detik.`, tone: 'dim' },
+        ],
+      };
+    }
+
+    case 'upgrade': {
+      const id = normalizeId(arg ?? '');
+      const what = (rest[1] ?? '').toLowerCase();
+      const options = what === 'galian' ? { mode: 'galian' } : { cores: Number(what) || undefined };
+      const result = ctx.upgradeFeeder?.(id, options);
+      if (!result) return { lines: [{ text: 'Upgrade belum tersedia di sesi ini.', tone: 'warn' }] };
+      if (!result.ok) return { lines: [{ text: result.reason, tone: 'bad' }] };
+      return {
+        lines: [
+          { text: `Upgrade ${id}: ${result.work.cores} core, ${result.work.mode}, ${rupiahShort(result.cost)}, selesai ${Math.round(result.work.seconds)} detik.`, tone: 'ok' },
+          { text: 'Rute dan tiang lama dipakai ulang; pelanggan tidak kehilangan layanan.', tone: 'dim' },
+        ],
+      };
+    }
+
+    case 'sadap': {      const id = normalizeId(arg ?? '');
+      if (!id) return { lines: [{ text: 'Pakai: sadap ODC-1', tone: 'dim' }] };
+      const options = tapOptions(game, id);
+      if (!options.length) {
+        return { lines: [{ text: `${id} belum punya feeder bertiang yang bisa disadap.`, tone: 'warn' }] };
+      }
+      return {
+        lines: [
+          { text: `Titik sadap feeder ${id} — tarik feeder ODC baru dari salah satunya:`, tone: 'dim' },
+          ...options.map((o) => ({
+            text: `  tiang ${o.poleId ?? '-'} · trunk ${o.trunk} m dari data center · x ${Math.round(o.x)} z ${Math.round(o.z)}`,
+          })),
+          { text: `Pakai: kabel <ODC-baru> udara dari ${id} di tiang <id tiang>`, tone: 'dim' },
         ],
       };
     }
@@ -189,12 +274,16 @@ export function runCommand(game, raw, ctx) {
       ];
       for (const odc of game.topology.odcs.filter((o) => o.status === 'built')) {
         const cap = odcCapacity(odc);
+        const carried = coresCarried(game, odc.id);
+        const cores = odc.feeder?.cores ?? 96;
+        const from = odc.feeder ? `${odc.feeder.from}${odc.feeder.tap ? ` (sadap tiang ${odc.feeder.tap.poleId})` : ''}` : '—';
         lines.push({
-          text: `  ${odc.id.padEnd(6)} feeder ${odc.fed ? 'aktif' : 'BELUM'} · core ${cap.feederUsed}/${cap.feederCores} · splitter ${cap.modules}/${cap.maxModules} · output ${cap.outputsUsed}/${cap.outputs}`,
+          text: `  ${odc.id.padEnd(6)} feeder ${odc.fed ? 'aktif' : 'BELUM'} · ${odc.feeder?.mode ?? '—'} ${odc.feeder?.meters ?? 0} m dari ${from} · core ${carried}/${cores} · splitter ${cap.modules}/${cap.maxModules}`,
           tone: odc.fed ? '' : 'warn',
         });
       }
-      if (lines.length === 1) lines.push({ text: '  belum ada ODC. Tekan 2 lalu klik di dekat jalan.', tone: 'warn' });
+      if (lines.length === 1) lines.push({ text: '  belum ada ODC. Buka Shop (2) › ODC lalu klik di dekat jalan.', tone: 'warn' });
+      lines.push({ text: 'Naikkan core/ubah ke galian: upgrade <odc> <8|16|48|96>|galian', tone: 'dim' });
       return { lines };
     }
 

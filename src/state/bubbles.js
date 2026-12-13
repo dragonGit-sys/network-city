@@ -38,9 +38,18 @@ export const ANGRY_AT = 0.7;
  * tiket (tanpa state tambahan), jadi ikut benar setelah simpan/muat.
  */
 export function complaintLevel(game, ticket) {
-  const span = Math.max(1, ticket.deadline - ticket.createdAt);
+  // Redaman kritis membuat pelanggan lebih cepat kesal; link mati total paling cepat.
+  const tier = ticket.payload?.tier ?? 'sehat';
+  const hurry = tier === 'mati' ? 0.5 : tier === 'kritis' ? 0.6 : tier === 'tipis' ? 0.85 : 1;
+  const span = Math.max(1, (ticket.deadline - ticket.createdAt) * hurry);
   const ratio = (game.elapsed - ticket.createdAt) / span;
   return ratio >= ANGRY_AT ? 2 : ratio >= UPSET_AT ? 1 : 0;
+}
+
+/** ODP yang sedang beralarm untuk sebuah tiket: satu ODP, atau subtree feeder putus. */
+export function alarmOdps(ticket) {
+  if (ticket.type === 'feeder') return ticket.payload?.odpIds ?? [];
+  return ticket.payload?.odpId ? [ticket.payload.odpId] : [];
 }
 
 
@@ -80,8 +89,10 @@ export function bubbleKinds(game, { max = 240 } = {}) {
   // ODP beralarm -> tahap keluhan (0 putus, 1 kesal, 2 marah); alarm tertua menentukan.
   const alarmed = new Map();
   for (const x of open) {
-    if (x.type !== 'noc') continue;
-    alarmed.set(x.payload.odpId, Math.max(alarmed.get(x.payload.odpId) ?? 0, complaintLevel(game, x)));
+    if (x.type !== 'noc' && x.type !== 'feeder') continue;
+    for (const odpId of alarmOdps(x)) {
+      alarmed.set(odpId, Math.max(alarmed.get(odpId) ?? 0, complaintLevel(game, x)));
+    }
   }
 
   // Rumah yang diminta tiket pasang terbuka (satu rumah hanya sekali).
@@ -133,18 +144,19 @@ export function bubbleKinds(game, { max = 240 } = {}) {
         z: ticket.payload.cz,
         y: 16,
       });
-    } else if (ticket.type === 'noc') {
-      const odp = t.nodes.get(ticket.payload.odpId);
-      if (!odp) continue;
+    } else if (ticket.type === 'noc' || ticket.type === 'feeder') {
+      const node =
+        ticket.type === 'feeder' ? t.nodes.get(ticket.payload.odcId) : t.nodes.get(ticket.payload.odpId);
+      if (!node) continue;
       const storm = game.weather?.kind === 'badai' || game.weather?.kind === 'hujan';
       out.push({
         key: `a:${ticket.id}`,
         kind: BUBBLE.ADVISOR,
         who: 'antok',
-        mood: storm && ticket.payload.symptom === 'los' ? 'marah' : 'sedih',
+        mood: (storm || ticket.type === 'feeder') && ticket.payload.symptom === 'los' ? 'marah' : 'sedih',
         ticketId: ticket.id,
-        x: odp.x,
-        z: odp.z,
+        x: node.x,
+        z: node.z,
         y: 14,
       });
     }

@@ -8,6 +8,8 @@ const PATHS = {
   odc: '<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 8h7M8.5 12h7M8.5 16h7"/>',
   odp: '<path d="M12 21V9"/><rect x="7.5" y="3.5" width="9" height="6" rx="1.5"/><path d="M9.5 19h5"/>',
   pole: '<path d="M12 21V4"/><path d="M7 8h10M8.5 12h7"/>',
+  tower: '<path d="M8.5 21 12 3l3.5 18"/><path d="M9.6 15h4.8M10.7 9h2.6M7 21h10"/>',
+  shop: '<path d="M4 9.5 5.5 4h13L20 9.5"/><path d="M4 9.5h16V20H4Z"/><path d="M9.5 13.5h5"/>',
   fiber: '<path d="M4 17c3 0 4-10 8-10s5 5 8 5"/><circle cx="4" cy="17" r="1.6"/><circle cx="20" cy="12" r="1.6"/>',
   drop: '<path d="M12 4v11"/><path d="M8 11.5 12 16l4-4.5"/><path d="M5 20h14"/>',
   terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7.5 10 2.5 2-2.5 2"/><path d="M13 14h4"/>',

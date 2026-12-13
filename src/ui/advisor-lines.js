@@ -12,6 +12,7 @@ import { ODP_RADIUS } from '../state/topology.js';
 import { citizenFor } from '../state/citizens.js';
 import { REGIONS } from '../state/regions.js';
 import { odcCapacity, ponUsed, dropPreview, ticketForHouse, SOC_PLAYBOOK } from '../state/game.js';
+import { TOWER_RADIUS, TOWER_SECONDS, TOWER_SPAN_RADIUS, poweredOdcs, gensetDaily } from '../state/power.js';
 
 export const ADVISORS = {
   antok: { name: 'Pak Antok', role: 'Kepala Teknis Lapangan', moods: ['senang', 'bangga', 'sedih', 'marah'] },
@@ -49,6 +50,8 @@ export function advisorFor(stepId) {
   }
 }
 
+import { isLive, openFeederCut } from '../state/dependency.js';
+
 const openNoc = (game, odpId) =>
   game.tickets.find((t) => t.state === 'open' && t.type === 'noc' && t.payload.odpId === odpId) ?? null;
 
@@ -73,6 +76,15 @@ function odcLine(node, game) {
   if (!node.fed) {
     return line('antok', 'sedih', `${node.id} sudah berdiri tapi belum dapat feeder. Tarik kabel dari data center, Bos.`);
   }
+  const cut = openFeederCut(game, node.id);
+  if (cut) {
+    const odps = cut.payload.odpIds?.length ?? 0;
+    return line(
+      'antok',
+      'marah',
+      `Feeder ${node.id} putus! ${odps} ODP dan ${cut.payload.houseCount} pelanggan padam. Dispatch ${node.id}, bukan tiap ODP — satu perbaikan cukup.`,
+    );
+  }
   const cap = odcCapacity(node);
   if (cap.outputsUsed >= cap.outputs) {
     return line(
@@ -83,6 +95,26 @@ function odcLine(node, game) {
   }
   const mode = node.feeder?.mode === 'galian' ? 'galian' : 'udara';
   return line('antok', 'bangga', `${node.id} sehat. Feeder ${mode} ${node.feeder?.meters ?? 0} m, output terpakai ${cap.outputsUsed}/${cap.outputs}.`);
+}
+
+function towerLine(node, game) {
+  if (node.status === 'plan') {
+    return line('antok', 'senang', `Rencana ${node.id} belum dibayar. Cari bahu jalan yang lega — menara memberi daya ODC dalam ${TOWER_RADIUS} m.`);
+  }
+  if (node.status === 'building') {
+    return line('antok', 'senang', `Kru Lapangan mengecor pondasi ${node.id}, lalu menyambung rangka baja. ${TOWER_SECONDS} detik lagi, Bos.`);
+  }
+  const fed = poweredOdcs(game).size;
+  const genset = gensetDaily(game);
+  if (!fed) {
+    return line(
+      'antok',
+      'sedih',
+      `${node.id} sudah berdiri tapi belum ada ODC di radius ${TOWER_RADIUS} m. Selama itu ODC menyalakan genset ${rp(genset)}/hari.`,
+    );
+  }
+  const tail = genset > 0 ? ` ODC di luar radius masih genset ${rp(genset)}/hari.` : '';
+  return line('antok', 'bangga', `${node.id} menyuplai ${fed} ODC (radius ${TOWER_RADIUS} m), kabel udara ${TOWER_SPAN_RADIUS} m sekitar tak perlu tiang.${tail}`);
 }
 
 function odpLine(node, game) {
@@ -106,6 +138,10 @@ function odpLine(node, game) {
         ? `${node.id} putus lagi gara-gara cuaca! Kirim van sekarang, Bos.`
         : `${node.id} bermasalah (${alarm.payload.symptom === 'los' ? 'link putus' : 'latensi tinggi'}). Diagnosa di terminal, lalu kirim van.`,
     );
+  }
+  if (!isLive(game, node)) {
+    const odc = node.odcId;
+    return line('antok', 'marah', `${node.id} padam karena feeder ${odc} putus. Perbaiki feedernya dulu; tiket ODP-nya tidak perlu.`);
   }
   if (!node.fed) {
     return line('antok', 'sedih', `${node.id} belum dapat distribusi dari ODC. Tarik kabel dulu, Bos.`);
@@ -138,6 +174,9 @@ function houseLine(house, game) {
   if (house.installed) {
     if (house.odpId && openNoc(game, house.odpId)) {
       return line('rina', 'khawatir', `${person.display} offline dan mulai mengeluh. Minta Pak Antok kirim teknisi ke ${house.odpId}.`);
+    }
+    if (house.odpId && !isLive(game, game.topology.nodes.get(house.odpId))) {
+      return line('rina', 'khawatir', `${person.display} ikut padam karena feeder ODC putus, bukan masalah di rumahnya. Teknisi cukup ke ODC.`);
     }
     return line('rina', 'bangga', `${person.display} sudah berlangganan lewat ${house.odpId}. Pelanggan puas, SLA aman.`);
   }
@@ -275,6 +314,7 @@ export function advisorLine(subject, game) {
       if (node.kind === 'pop') return popLine(game);
       if (node.kind === 'odc') return odcLine(node, game);
       if (node.kind === 'odp') return odpLine(node, game);
+      if (node.kind === 'tower') return towerLine(node, game);
       return null;
     }
     case 'pole':

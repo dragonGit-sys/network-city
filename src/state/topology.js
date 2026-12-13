@@ -97,6 +97,7 @@ export function buildTopology(city, { lamps = [], seed = 20261207 } = {}) {
     odcs: [],
     odps: [],
     poles: [],
+    towers: [],
     houses,
     houseOfBuilding,
     housesNear,
@@ -106,7 +107,7 @@ export function buildTopology(city, { lamps = [], seed = 20261207 } = {}) {
     cableGraph,
     site,
     roads: city.roads,
-    counters: { odc: 0, odp: 0, pole: 0 },
+    counters: { odc: 0, odp: 0, pole: 0, tower: 0 },
   };
 }
 

@@ -26,6 +26,19 @@ UI berbahasa Indonesia, perintah terminal dalam bahasa Inggris.
   tumbuh. Semua ikut jeda dan kecepatan 2×/3×. Kualitas Rendah atau
   `prefers-reduced-motion` mematikan debu, kru dan perancah.
 
+- **Shop** — bottom bar tinggal tiga tombol: **Periksa**, **Shop** (tengah), **Terminal**
+  (pintasan 1/2/3). Semua alat bangun pindah ke Shop dengan empat tab (Jaringan, Kabel,
+  Daya, Hardware & Software), harga ikut konstanta biaya dan modifier wilayah, dan angka
+  1–9 memilih barang di tab yang terbuka. Barang terbuka bertahap mengikuti level; menara
+  SUTET baru terbuka di Level 3. Katalognya ada di `src/state/shop.js`.
+- **Tiga jenis kabel** — feeder 96 core dari data center ke ODC (boleh menyadap dari ODC
+  lain), distribusi 12 core dari ODC ke tiang ODP sesuai kapasitas ODC, dan drop 1 core
+  dari ODP ke rumah. Salah sambung ditolak dengan pesan yang jelas; **G** tetap mengganti
+  udara/galian.
+- **Menara SUTET** — Rp 1,8 jt, dibangun kru Lapangan 14 detik, membongkar mengembalikan
+  40%. ODC dalam radius 420 m memakai listrik jaringan; di luar radius ODC menyalakan
+  genset Rp 350 rb/hari (tampil di panel ODC dan tab Data Center). Kabel udara dalam 120 m
+  sekitar menara tidak perlu tiang. Angkanya di `src/state/power.js`.
 - **Bongkar** — tiang yang belum menopang kabel udara dibongkar dengan klik tiang lalu
   **Delete** (dana kembali 40%). ODP dan ODC terbangun punya tombol **Bongkar** di panelnya
   (atau **Delete** saat terpilih) dengan kartu konfirmasi. Dana kembali 40% dari biaya
@@ -63,7 +76,7 @@ UI berbahasa Indonesia, perintah terminal dalam bahasa Inggris.
   drop), silang merah (pelanggan offline karena NOC), wajah tokoh (tiket penting), dan
   centang hijau kecil (pelanggan, hanya saat kamera dekat). Klik balon sama dengan klik rumah.
 - **Blueprint** — kota putih dengan jaringan biru dan node sebagai cakram. Menyala otomatis
-  saat alat Tarik kabel (5) atau Drop (6) dipakai; tombol **B** atau tombol di dock
+  saat alat kabel feeder, distribusi, atau drop dipakai; tombol **B** atau tombol di dock
   mengunci tetap menyala.
 - **Mode bebas dan tantangan harian** — setelah level 5: mode bebas di jaringan yang sama,
   tanpa batas hari, kesulitan naik tiap 2 hari, rekor (hari, pelanggan, kas) tersimpan.
@@ -113,7 +126,7 @@ npm run lab          # backend WebSocket di 127.0.0.1:8787
 npm run lab:check    # cek koneksi SSH ke CHR
 ```
 
-Di game, buka terminal (tekan 7) lalu `lab connect`. Perintah: `lab list`, `lab start <id>`,
+Di game, buka terminal (tombol **Terminal** atau tekan 3) lalu `lab connect`. Perintah: `lab list`, `lab start <id>`,
 `lab submit`, `lab hint`, `lab reset`, `lab exit`.
 
 Data kota sudah dibakar di `public/data/city.json` lewat `scripts/fetch-osm.mjs`,
@@ -164,4 +177,33 @@ pelanggan, dan cuaca, bukan disimpan.
 
 Uji tampilan: `/?autostart=1&demo=1&dc=dashboard|pelanggan|pemasukan|monitoring` membuka
 data center dengan pelanggan contoh. Tambahan: `&dccase=storm|noc|soc|cash` menyiapkan kasus
-cerita, `&visited=1` melewati sapaan pertama, `&story=0` langsung ke dashboard.
+cerita, `&visited=1` melewati sapaan pertama, `&story=0` langsung ke dashboard. `&chain=1`
+membangun ODC-2 sebagai sadapan ODC-1 beserta ODP-03; `node .shots/cdp.mjs chain` mengambil
+tangkapannya (1280 px peta dan monitoring, 390 px peta).
+
+## Rantai feeder, core, dan sinyal
+
+Feeder bisa berantai: ODC baru menempel ke feeder ODC lain lewat satu tiang
+(`sadap ODC-1` menampilkan pilihan tiang, `kabel ODC-2 udara dari ODC-1 di tiang TB-004`).
+Hanya bentang dari tiang sadap ke ODC baru yang dibayar. Setiap ODC memakai satu core
+per modul splitter, jadi kabel 8/16/48/96 core bisa penuh: terminal `core` menampilkan
+`core terpakai/tersedia` per ODC, dan `upgrade ODC-1 48 galian` menaikkan core atau
+memindahkan kabel ke bawah tanah di rute yang sama tanpa memutus pelanggan.
+
+Redaman dihitung dari panjang feeder + distribusi + drop, jumlah sadapan (1,5 dB),
+splitter, sambungan, dan cuaca untuk kabel udara. Tingkat sinyal terbagi sehat / tipis /
+kritis / mati (−20 / −24 / −27 dBm); ODP bersinyal buruk lebih sering kena tiket LOS.
+Panel ODC/ODP menampilkan core terpakai, panjang dari data center, dan tingkat sinyal.
+
+Satu feeder yang putus memadamkan seluruh cabang di bawahnya: tiket `feeder putus`
+menyebut ODC dan jumlah ODP/pelanggan yang ikut mati (tidak ada tiket terpisah per ODP),
+satu `dispatch ODC-x` memulihkan semuanya. Rumah di bawah ODC yang padam tidak bisa
+dipasang baru sampai feedernya pulih. Kualitas sinyal sampai ke pelanggan: ODP kritis
+berstatus `lambat` di dashboard, keluhan naik lebih cepat, dan tagihan harian dapat
+keringanan 35% (link mati tidak ditagih sama sekali). Tabel `Kualitas sinyal` di tab
+Monitoring menampilkan Rx, panjang, dan status tiap ODP. `node scripts/tune-signal.mjs`
+mencetak sebaran Rx/tingkat rantai 1–5 ODC di tiga cuaca: rantai 1–2 sehat, 3–4 tipis,
+5 ODC + badai masuk kritis — di situlah `upgrade` core atau galian mulai terasa.
+
+Antrean tiket di desktop bisa dikecilkan lewat tombol `–` (pilihan diingat, dan antrean
+terbuka sendiri saat tiket NOC/SOC masuk).

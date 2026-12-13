@@ -290,3 +290,37 @@ test('simpanan lama tanpa game.dc tetap bisa dibuka', () => {
   assert.equal(dc.visits, 0);
   assert.equal(pickDcCase(next).key, 'first');
 });
+
+test('feeder putus: pelanggan di bawahnya berstatus putus dan alarm menunjuk ODC', () => {
+  const game = freshGame();
+  const odp = withNetwork(game);
+  subscribe(game, 3, odp);
+  game.tickets.push({
+    id: 'T-900',
+    type: 'feeder',
+    state: 'open',
+    targetId: 'ODC-1',
+    deadline: game.elapsed + 120,
+    payload: { odcId: 'ODC-1', odpId: null, odpIds: ['ODP-01'], houseCount: 3, symptom: 'los' },
+  });
+  const snap = dcSnapshot(game);
+  assert.ok(snap.monitor.alarms.some((a) => a.feeder && a.odcId === 'ODC-1'), 'alarm feeder tampil di monitoring');
+  assert.equal(snap.monitor.odcs[0].live, false, 'ODC ditandai padam');
+  assert.equal(snap.monitor.signal[0].tier, 'mati', 'tabel sinyal menandai ODP mati');
+  assert.equal(snap.customers.rows.filter((r) => r.status === 'putus').length, 3);
+  assert.equal(snap.customers.offline, 3);
+});
+
+test('tabel kualitas sinyal mengurutkan yang terburuk lebih dulu', () => {
+  const game = freshGame();
+  const odp = withNetwork(game);
+  subscribe(game, 2, odp);
+  const second = { id: 'ODP-02', kind: 'odp', status: 'built', fed: true, x: 10, z: 0, ports: 8, used: 1, odcId: 'ODC-1', houses: [], backbone: { meters: 30 } };
+  game.topology.odps.push(second);
+  game.topology.nodes.set(second.id, second);
+  const snap = dcSnapshot(game);
+  assert.equal(snap.monitor.signal.length, 2);
+  assert.ok(Array.isArray(snap.monitor.signal));
+  assert.ok(snap.monitor.signal.every((s) => typeof s.rx === 'number' && s.rx < 0));
+  assert.equal(snap.monitor.signal[0].tier === 'mati' || snap.monitor.signal[0].rx <= snap.monitor.signal[1].rx, true);
+});

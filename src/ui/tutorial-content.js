@@ -62,6 +62,7 @@ export const MODALS = {
         <li><b>Udara</b>: ${rupiah(CABLE_COST.feeder.udara)}/m, cepat, butuh tiang penyangga tiap <b>±${POLE_SPACING} m</b> (${rupiah(POLE_COST)} per tiang baru, tiang lama dipakai ulang).</li>
         <li><b>Galian</b>: ${rupiah(CABLE_COST.feeder.galian)}/m, lebih lambat, tanpa tiang, rapi di bawah tanah.</li>
         <li>Untuk latihan, kabel udara paling hemat. Tekan <kbd>G</kbd> untuk ganti mode saat drag.</li>
+        <li>Feeder juga bisa <b>disadap</b> di tiang: ODC kedua menyambung di tengah kabel induk tanpa menarik kabel baru dari data center — murah, tapi ikut padam bila feeder induk putus.</li>
       </ul>`,
   },
   ticket: {
@@ -114,7 +115,7 @@ export const MODALS = {
         <li>Material drop ${rupiah(2500)}/m + aktivasi ${rupiah(90_000)}. Warga membayar biaya pasang ${rupiah(INSTALL_FEE)}.</li>
         <li>Drop 30 m = ${rupiah(installCost(30))} (untung). Drop ${ODP_RADIUS} m = ${rupiah(installCost(ODP_RADIUS))} (rugi tipis). Inilah alasan ODP harus di tengah rumah.</li>
         <li>Sinyal di ONT rumah harus di atas <b>${ONT_MIN} dBm</b>. Splitter dan konektor menelan ±20 dB, sisanya dimakan panjang kabel.</li>
-        <li>Klik rumah bertanda <b>teal</b> dengan alat Drop (<kbd>6</kbd>).</li>
+        <li>Pilih <b>Kabel drop</b> di Shop, lalu klik rumah bertanda <b>teal</b>.</li>
       </ul>`,
   },
   client: {
@@ -137,7 +138,7 @@ export const MODALS = {
     body: `
       <p>Rumah bertanda <b>merah</b> kehilangan internet. Pelanggan menunggu, tenggat berjalan.</p>
       <ol>
-        <li>Buka Terminal (<kbd>7</kbd>) dan ketik <code>alarms</code> untuk melihat alarm aktif.</li>
+        <li>Buka Terminal (<kbd>3</kbd>) dan ketik <code>alarms</code> untuk melihat alarm aktif.</li>
         <li><code>ping ODP-xx</code> memastikan gejalanya: LOS berarti kabel putus.</li>
         <li><code>dispatch ODP-xx</code> mengirim van teknisi menyusuri jalan. Sampai = pulih.</li>
       </ol>
@@ -229,7 +230,13 @@ export function stepGuide(id, ctx) {
   const t = game.topology;
   const odc = t.odcs[0] ?? null;
   const ticketOf = (kind) => game.tickets.find((x) => x.id === tut.tickets[kind]) ?? null;
-  const toolSel = (key) => (ctx.tool === key ? [] : [`.tool[data-tool="${key}"]`]);
+  // Alat bangun sekarang diambil dari Shop, jadi sorot tombol Bangun lalu kartu barangnya.
+  const shopSel = '.tool[data-tool="shop"]';
+  const itemSel = (key) => `[data-action="shop:pick:${key}"]`;
+  const toolSel = (key) => {
+    if (ctx.tool === key) return [];
+    return key === 'inspect' || key === 'terminal' ? [`.tool[data-tool="${key}"]`] : [shopSel, itemSel(key)];
+  };
   const wait = (node) => `${node.id} dibangun kru · ${Math.ceil(buildProgress(game, node)?.remaining ?? 0)} dtk lagi.`;
   const working = (node) => {
     const w = node ? workProgress(game, workFor(game, node.id)) : null;
@@ -249,7 +256,7 @@ export function stepGuide(id, ctx) {
       if (!odc) {
         return {
           title: 'Pasang ODC',
-          text: `${press(2, 'ODC')}, lalu klik di tepi jalan dalam lingkar kuning, ±170 m dari data center.`,
+          text: `${press(2, 'Shop')} \u203a ODC, lalu klik di tepi jalan dalam lingkar kuning, ±170 m dari data center.`,
           highlight: toolSel('odc'),
           marker: spot ? { ...spot, radius: 14 } : null,
         };
@@ -270,8 +277,8 @@ export function stepGuide(id, ctx) {
         title: 'Tarik feeder dari data center',
         text:
           busy ??
-          `${press(5, 'Tarik kabel')}, drag dari data center ke ${odc?.id ?? 'ODC'}. Atau klik <b>Kabel udara</b> di panel ${odc?.id ?? 'ODC'}.`,
-        highlight: busy ? [] : [...toolSel('fiber'), '[data-action="cable:udara"]'],
+          `${press(2, 'Shop')} \u203a Kabel feeder, lalu drag dari data center ke ${odc?.id ?? 'ODC'}. Atau klik <b>Kabel udara</b> di panel ${odc?.id ?? 'ODC'}.`,
+        highlight: busy ? [] : [...toolSel('feeder'), '[data-action="cable:udara"]'],
         marker: odc ? { x: odc.x, z: odc.z, radius: 10 } : null,
       };
     }
@@ -321,7 +328,7 @@ export function stepGuide(id, ctx) {
       }
       return {
         title: 'Pasang tiang ODP',
-        text: `${press(3, 'Tiang ODP')}, lalu klik di lingkar kuning, di tengah rumah amber. Lingkar hijau-kuning = jangkauan ${ODP_RADIUS} m.`,
+        text: `${press(2, 'Shop')} \u203a Tiang ODP, lalu klik di lingkar kuning, di tengah rumah amber. Lingkar hijau-kuning = jangkauan ${ODP_RADIUS} m.`,
         highlight: toolSel('odp'),
         marker: spot ? { ...spot, radius: 12 } : null,
       };
@@ -333,8 +340,8 @@ export function stepGuide(id, ctx) {
         title: 'Sambungkan distribusi',
         text:
           busy ??
-          `${press(5, 'Tarik kabel')}, drag dari ${odc?.id ?? 'ODC'} ke ${odp?.id ?? 'tiang ODP'}. Atau klik ${odp?.id ?? 'tiang'} lalu pilih kabel di panel.`,
-        highlight: busy ? [] : [...toolSel('fiber'), '[data-action="cable:udara"]', '[data-action="cable:galian"]'],
+          `${press(2, 'Shop')} \u203a Kabel distribusi, lalu drag dari ${odc?.id ?? 'ODC'} ke ${odp?.id ?? 'tiang ODP'}. Atau klik ${odp?.id ?? 'tiang'} lalu pilih kabel di panel.`,
+        highlight: busy ? [] : [...toolSel('distribusi'), '[data-action="cable:udara"]', '[data-action="cable:galian"]'],
         marker: odp ? { x: odp.x, z: odp.z, radius: 10 } : null,
       };
     }
@@ -343,8 +350,8 @@ export function stepGuide(id, ctx) {
       const left = ticket ? ticket.payload.need - ticket.payload.installed : 0;
       return {
         title: 'Tarik drop ke rumah',
-        text: `${press(6, 'Drop')}, lalu klik rumah bertanda <b>teal</b>. Pilih yang paling dekat ke tiang. Butuh ${left} rumah lagi.`,
-        highlight: toolSel('cable'),
+        text: `${press(2, 'Shop')} \u203a Kabel drop, lalu klik rumah bertanda <b>teal</b>. Pilih yang paling dekat ke tiang. Butuh ${left} rumah lagi.`,
+        highlight: toolSel('drop'),
         marker: null,
       };
     }
@@ -360,7 +367,7 @@ export function stepGuide(id, ctx) {
       if (!ticket.payload.diagnosed) {
         return {
           title: 'Diagnosa alarm',
-          text: `${press(7, 'Terminal')}, ketik <code>alarms</code> lalu <code>ping ${odpId}</code>.`,
+          text: `${press(3, 'Terminal')}, ketik <code>alarms</code> lalu <code>ping ${odpId}</code>.`,
           highlight: toolSel('terminal'),
           marker,
         };

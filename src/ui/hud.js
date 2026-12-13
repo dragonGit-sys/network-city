@@ -11,6 +11,7 @@ import { PRESETS, PRESET_ORDER, SKILLS } from '../state/crew.js';
 const HINT_SHOW_MS = 30_000;
 import { avatarSvg } from './citizen.js';
 import { icon, starIcon } from './icons.js';
+import { canMinimize, loadMinimized, saveMinimized, shouldAutoOpen } from './queue-state.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -69,6 +70,8 @@ export function createHud({
   const queue = $('queue');
   const queueList = $('queue-list');
   const queueEmpty = $('queue-empty');
+  const queueChip = $('queue-chip');
+  const queueChipCount = $('queue-chip-count');
   const toasts = $('toasts');
   const hintText = $('hint-text');
   const overlay = $('overlay');
@@ -87,12 +90,29 @@ export function createHud({
   const levelName = $('m-level-name');
 
   let renderedSignature = '';
-  let goalSignature = '';
+  let minimized = canMinimize(window.innerWidth) && loadMinimized((key) => localStorage.getItem(key));
+
+  function applyQueueMin() {
+    queue.dataset.min = String(minimized);
+    if (queueChip) queueChip.hidden = !minimized;
+  }
+
+  function minimizeQueue(next) {
+    minimized = canMinimize(window.innerWidth) ? next : false;
+    saveMinimized((key, value) => localStorage.setItem(key, value), minimized);
+    applyQueueMin();
+  }
+  applyQueueMin();  let goalSignature = '';
   let lastStars = 0;
   let timerNodes = [];
 
   $('btn-tickets').addEventListener('click', onToggleQueue);
   $('queue-close').addEventListener('click', onToggleQueue);
+  $('queue-min')?.addEventListener('click', () => minimizeQueue(true));
+  queueChip?.addEventListener('click', () => {
+    minimizeQueue(false);
+    toggleQueue(true);
+  });
   pauseBtn.addEventListener('click', onPause);
   speedBtn.addEventListener('click', onSpeed);
   $('btn-help').addEventListener('click', onHelp);
@@ -243,6 +263,11 @@ export function createHud({
 
   function setTickets(game) {
     const open = game.tickets.filter((t) => t.state === 'open');
+    if (queueChipCount) queueChipCount.textContent = String(open.length);
+    if (shouldAutoOpen(minimized, open)) {
+      minimizeQueue(false);
+      toggleQueue(true);
+    }
     const signature = `${open.map((t) => `${t.id}:${t.type}`).join('|')}#${game.activeId}#${open.length}`;
     if (signature !== renderedSignature) {
       renderedSignature = signature;
@@ -329,6 +354,7 @@ export function createHud({
 
   function toggleQueue(force) {
     const open = force ?? !queue.classList.contains('open');
+    if (open && minimized) minimizeQueue(false);
     queue.classList.toggle('open', open);
     $('btn-tickets').setAttribute('aria-expanded', String(open));
   }
@@ -431,7 +457,7 @@ export function createHud({
       actions = `
         <div class="overlay-actions">
           <button class="btn btn-primary" data-action="start-tutorial" type="button">Mulai shift + tutorial</button>
-          <button class="btn btn-ghost" data-action="start-plain" type="button">Lewati tutorial</button>
+          <button class="btn btn-ghost" id="intro-skip" data-action="start-plain" type="button">Lewati tutorial</button>
           ${freeButton}
           ${challengeButton}
           <button class="btn btn-ghost" data-action="guide" type="button">Kontrol</button>
@@ -600,7 +626,7 @@ export function createHud({
    * Kartu pilih wilayah data center. `hasNetwork`: ada jaringan tutorial di Pusat Kota yang
    * dibongkar bila pemain memilih wilayah lain.
    */
-  function regionCard({ hasNetwork = false } = {}) {
+  function regionCard({ hasNetwork = false, level = null } = {}) {
     const options = REGION_ORDER.map((id) => {
       const r = REGIONS[id];
       const note =
@@ -616,7 +642,7 @@ export function createHud({
         </button>`;
     }).join('');
     showOverlay(`
-      <p class="eyebrow">Lokasi data center</p>
+      <p class="eyebrow">Lokasi data center${level ? ` · Level ${level.no} · ${escapeHtml(level.name)}` : ''}</p>
       <h1>Di mana data center berdiri?</h1>
       <p class="lede">Pilihan ini dipakai sepanjang kampanye dan tidak bisa diubah. Tiap wilayah punya tantangan sendiri.</p>
       <div class="region-grid">${options}</div>
@@ -624,7 +650,7 @@ export function createHud({
   }
 
   /** Kartu pilih tim awal (tiga paket kru). Gaji kru awal sudah termasuk biaya operasional. */
-  function teamCard() {
+  function teamCard({ level = null } = {}) {
     const options = PRESET_ORDER.map((key) => {
       const p = PRESETS[key];
       const rows = p.members
@@ -638,7 +664,7 @@ export function createHud({
         </button>`;
     }).join('');
     showOverlay(`
-      <p class="eyebrow">Kru awal</p>
+      <p class="eyebrow">Kru awal${level ? ` · Level ${level.no} · ${escapeHtml(level.name)}` : ''}</p>
       <h1>Pilih tim pertamamu</h1>
       <p class="lede">Tiga orang ini sudah termasuk biaya operasional. Rekrut spesialis lain nanti dari data center, dengan gaji bulanan.</p>
       <div class="team-grid">${options}</div>
@@ -666,14 +692,16 @@ export function createHud({
       <h1>Cara main</h1>
       <ul class="roles">
         <li><span class="tag">Kamera</span><span>Drag kiri geser peta, drag kanan putar, scroll zoom. WASD juga menggeser, Q/E memutar.</span></li>
-        <li><span class="tag">ODC</span><span>Tekan 2, klik di dekat jalan, drag untuk menggeser, Pasang. Kru membangunnya 14 detik. Setelah berdiri, di panel ODC tarik feeder dari data center (udara pakai tiang tiap ±40 m, atau galian).</span></li>
-        <li><span class="tag">Tiang ODP</span><span>Tekan 3. Lingkar kuning menunjukkan rumah yang terjangkau 90 m. Rencana bisa di-drag sebelum dipasang. Tiang ditegakkan kru 9 detik, lalu tarik distribusi dari ODC terdekat.</span></li>
-        <li><span class="tag">Tiang</span><span>Tekan 4 untuk tiang penyangga sendiri. Kabel udara yang lewat memakainya ulang. Tiang yang belum dipakai bisa di-drag.</span></li>
-        <li><span class="tag">Tarik kabel</span><span>Tekan 5 lalu drag dari data center ke ODC (feeder), atau dari ODC aktif ke tiang ODP (distribusi). Rute menempel bahu jalan; G ganti udara/galian.</span></li>
-        <li><span class="tag">Drop</span><span>Tekan 6, klik rumah dengan balon WiFi teal di area tiket (amber = belum terjangkau tiang ODP, abu-abu = belum mau, bisa dibujuk dengan promo; silang merah = pelanggan offline, wajah kesal lalu marah = gangguan dibiarkan, centang hijau = pelanggan aktif).</span></li>
-        <li><span class="tag">Blueprint</span><span>Tekan B (atau tombol di dock) untuk tampilan kota putih dengan jaringan biru. Menyala sendiri saat alat Tarik kabel atau Drop dipakai.</span></li>
+        <li><span class="tag">Shop</span><span>Tekan 2 untuk membuka Shop: tab Jaringan, Kabel, Daya, Hardware &amp; Software. Angka 1–9 memilih barang di tab yang terbuka, lalu alatnya aktif dan barang dipasang di peta. Uang keluar saat dipasang. Barang terbuka bertahap mengikuti level.</span></li>
+        <li><span class="tag">ODC</span><span>Shop › ODC, klik di dekat jalan, drag untuk menggeser, Pasang. Kru membangunnya 14 detik. Setelah berdiri, di panel ODC tarik feeder dari data center (udara pakai tiang tiap ±40 m, atau galian).</span></li>
+        <li><span class="tag">Tiang ODP</span><span>Shop › Tiang ODP. Lingkar kuning menunjukkan rumah yang terjangkau 90 m. Rencana bisa di-drag sebelum dipasang. Tiang ditegakkan kru 9 detik, lalu tarik distribusi dari ODC terdekat.</span></li>
+        <li><span class="tag">Tiang</span><span>Shop › Tiang penyangga untuk tiang sendiri. Kabel udara yang lewat memakainya ulang. Tiang yang belum dipakai bisa di-drag.</span></li>
+        <li><span class="tag">Kabel</span><span>Tiga jenis, masing-masing untuk satu sambungan: <b>feeder</b> data center ke ODC (boleh sadap dari ODC lain), <b>distribusi</b> ODC ke tiang ODP, <b>drop</b> ODP ke rumah. Drag untuk dua yang pertama, klik rumah untuk drop. Rute menempel bahu jalan; G ganti udara/galian.</span></li>
+        <li><span class="tag">Menara SUTET</span><span>Shop › Daya › Menara SUTET (terbuka di Level 3): ODC dalam radius 420 m memakai listrik jaringan, di luar itu ODC menyalakan genset Rp 350 rb/hari. Kabel udara di 120 m sekitar menara tak perlu tiang.</span></li>
+        <li><span class="tag">Drop rumah</span><span>Shop › Kabel drop, klik rumah dengan balon WiFi teal di area tiket (amber = belum terjangkau tiang ODP, abu-abu = belum mau, bisa dibujuk dengan promo; silang merah = pelanggan offline, wajah kesal lalu marah = gangguan dibiarkan, centang hijau = pelanggan aktif).</span></li>
+        <li><span class="tag">Blueprint</span><span>Tekan B (atau tombol di dock) untuk tampilan kota putih dengan jaringan biru. Menyala sendiri saat alat kabel atau drop dipakai.</span></li>
         <li><span class="tag">Level</span><span>Lima level dengan target pelanggan dan 1–3 bintang (target, SLA 85%, kas). Jaringanmu terbawa ke level berikutnya. Setelah level 5: mode bebas tanpa batas hari dan tantangan harian.</span></li>
-        <li><span class="tag">Terminal</span><span>Tekan 7. Perintah: alarms, ping, traceroute, dispatch, kabel, core, status, help.</span></li>
+        <li><span class="tag">Terminal</span><span>Tekan 3. Perintah: alarms, ping, traceroute, dispatch, kabel, core, status, help.</span></li>
         <li><span class="tag">Jeda</span><span>Space menjeda, Esc menutup panel, 1–4 memilih mitigasi saat insiden SOC.</span></li>
         <li><span class="tag">Warga</span><span>Tiket pasang dibuka dengan dialog warga: survei lokasi (tiap rumah punya kemauan dan paketnya sendiri, yang menentukan tagihannya), lalu janji jadwal. Angka 1–4 memilih jawaban. Tiap tutup buku, tunggakan tagihan menunggu keputusanmu.</span></li>
         <li><span class="tag">Data center</span><span>Klik data center (POP) untuk masuk: dashboard, pelanggan, pemasukan, monitoring, Tim, dan Keuangan. Simulasi dijeda selama kamu di dalam. Kalau ada kejadian penting (badai, serangan, alarm), penasihat membuka dengan dialog dulu.</span></li>

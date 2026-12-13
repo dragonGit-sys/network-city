@@ -3,12 +3,15 @@ import { linkBudget, installCost, INSTALL_FEE } from './network.js';
 import { ODP_RADIUS, recomputeCoverage } from './topology.js';
 import { clamp } from '../util/format.js';
 import { createWeather, stepWeather, modifiers } from './weather.js';
-import { completeWork, fiberToOdp, metersFromPop, stepBuilds } from './build.js';
+import { completeWork, fiberToOdp, metersFromPop, stepBuilds, odpSignal } from './build.js';
+import { TIER_WEIGHT, tierLosBias } from './signal.js';
+import { isLive, alarmNodeId, feederCutFor, affectedOdps } from './dependency.js';
 import { stepTutorial, practiceExpired, practiceWrongMitigation } from './tutorial.js';
 import { rulesFor, levelOutcome } from './levels.js';
 import { challengeOutcome, challengeMix, pickByMix } from './challenges.js';
 import { createBilling, recordSubscriber, promiseOutcome, billDay, hashString, makeWishes, wishOf } from './citizens.js';
 import { regionMods } from './regions.js';
+import { gensetDaily, powerSummary } from './power.js';
 import { createMarketing, stepMarketing, organicInterest } from './marketing.js';
 import {
   createCrew,
@@ -36,6 +39,7 @@ export {
   planInfo,
   cablePlan,
   startCable,
+  upgradeFeeder,
   flipCableSide,
   moveCablePole,
   resetCableEdit,
@@ -245,6 +249,11 @@ export function losChance(losBias = 0) {
   return clamp(0.55 + losBias, 0, 0.95);
 }
 
+/** Penyebab latensi: redaman kabel dulu, baru perangkat. */
+export function latencyCause(tier) {
+  return tier === 'kritis' || tier === 'tipis' ? 'redaman' : 'perangkat';
+}
+
 function ticketType(game) {
   // Tantangan harian menentukan komposisi tiketnya sendiri (mis. banyak SOC).
   const mix = challengeMix(game);
@@ -291,10 +300,22 @@ export function pickDemandArea(game, rng = game.rng) {
   return null;
 }
 
+/** Peluang tiket NOC berubah jadi feeder putus saat jaringan sudah berantai. */
+const FEEDER_CUT_CHANCE = 0.4;
+
 function availableNocOdp(game) {
   const busy = new Set(game.tickets.filter((t) => t.state === 'open' && t.payload.odpId).map((t) => t.payload.odpId));
-  const list = game.topology.odps.filter((odp) => odp.fed && odp.used > 0 && !busy.has(odp.id));
-  return list.length ? pick(game.rng, list) : null;
+  const list = game.topology.odps.filter((odp) => odp.fed && odp.used > 0 && isLive(game, odp) && !busy.has(odp.id));
+  if (!list.length) return null;
+  // ODP bersinyal buruk lebih sering jadi sumber gangguan.
+  const weights = list.map((odp) => TIER_WEIGHT[odpSignal(game, odp)?.tier ?? 'sehat'] ?? 1);
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let roll = game.rng() * total;
+  for (let i = 0; i < list.length; i += 1) {
+    roll -= weights[i];
+    if (roll <= 0) return list[i];
+  }
+  return list[list.length - 1];
 }
 
 /**
@@ -319,6 +340,10 @@ export function spawnTicket(game, opts = {}) {
     if (opts.type) return null;
     type = 'rtnet';
   }
+  // Feeder putus hanya muncul kalau ODC punya cabang ODP berpelanggan. Roll
+  // tambahan tidak dipakai di jaringan tanpa rantai supaya urutan acak lama sama.
+  const feederTarget = type === 'noc' && !opts.type && nocOdp ? feederCutFor(game, nocOdp) : null;
+  const feederCut = feederTarget && rng() < FEEDER_CUT_CHANCE ? feederTarget : null;
   const id = `T-${(game.nextTicketId += 1)}`;
   const deadlineFor = (fallback) => game.elapsed + (opts.deadline ?? Math.round(fallback * rules.deadlineMul));
   let ticket = null;
@@ -352,20 +377,47 @@ export function spawnTicket(game, opts = {}) {
       },
     };
   } else if (type === 'noc') {
-    const odp = nocOdp;
-    const symptom = opts.symptom ?? (rng() < losChance(modifiers(game.weather).losBias) ? 'los' : 'latency');
-    ticket = {
-      id,
-      type,
-      title: `${practice ? 'Latihan · ' : ''}${symptom === 'los' ? `${odp.id} link down` : `${odp.id} latensi tinggi`}`,
-      summary:
-        symptom === 'los'
-          ? 'ONU hilang dari topologi. Alarm merah di ODP.'
-          : 'Paket retransmisi naik, pelanggan mengeluh lag.',
-      targetId: odp.id,
-      deadline: deadlineFor(TYPE_DEADLINE.noc),
-      payload: { odpId: odp.id, symptom, diagnosed: false, dispatched: false },
-    };
+    if (feederCut) {
+      const odps = affectedOdps(game, feederCut.id);
+      ticket = {
+        id,
+        type: 'feeder',
+        title: `${practice ? 'Latihan · ' : ''}Feeder ${feederCut.id} putus`,
+        summary: `Kabel feeder dari ${feederCut.feeder.from} ke ${feederCut.id} putus. ${odps.length} ODP dan ${odps.reduce((sum, o) => sum + o.used, 0)} pelanggan ikut padam.`,
+        targetId: feederCut.id,
+        deadline: deadlineFor(TYPE_DEADLINE.noc),
+        payload: {
+          odcId: feederCut.id,
+          odpId: null,
+          odpIds: odps.map((o) => o.id),
+          houseCount: odps.reduce((sum, o) => sum + o.used, 0),
+          symptom: 'los',
+          cause: 'feeder',
+          tier: 'mati',
+          diagnosed: false,
+          dispatched: false,
+        },
+      };
+    } else {
+      const odp = nocOdp;
+      const tier = odpSignal(game, odp)?.tier ?? 'sehat';
+      const symptom =
+        opts.symptom ??
+        (rng() < losChance(modifiers(game.weather).losBias + tierLosBias(tier)) ? 'los' : 'latency');
+      const cause = symptom === 'latency' ? latencyCause(tier) : 'perangkat';
+      ticket = {
+        id,
+        type,
+        title: `${practice ? 'Latihan · ' : ''}${symptom === 'los' ? `${odp.id} link down` : `${odp.id} latensi tinggi`}`,
+        summary:
+          symptom === 'los'
+            ? 'ONU hilang dari topologi. Alarm merah di ODP.'
+            : 'Paket retransmisi naik, pelanggan mengeluh lag.',
+        targetId: odp.id,
+        deadline: deadlineFor(TYPE_DEADLINE.noc),
+        payload: { odpId: odp.id, symptom, tier, cause, diagnosed: false, dispatched: false },
+      };
+    }
   } else if (type === 'config') {
     const scenario = pick(rng, game.lab.scenarios);
     ticket = {
@@ -507,6 +559,13 @@ export function installHouse(game, houseId) {
   if (!odp.fed) {
     return { ok: false, reason: `${odp.id} belum dapat kabel distribusi dari ODC.`, needsBackbone: true };
   }
+  if (!isLive(game, odp)) {
+    return {
+      ok: false,
+      reason: `Uplink ${odp.id} padam: feeder ODC di atasnya putus. Pulihkan feeder dulu sebelum pasang baru.`,
+      needsFeeder: true,
+    };
+  }
 
   const preview = dropPreview(game, house);
   const { meters, budget, cost } = preview;
@@ -551,14 +610,16 @@ export function installHouse(game, houseId) {
   return { ok: true, meters, cost, budget, done };
 }
 
-export function dispatchTo(game, odpId) {
+export function dispatchTo(game, nodeId) {
   const ticket = game.tickets.find(
-    (t) => t.state === 'open' && t.type === 'noc' && t.payload.odpId === odpId,
+    (t) =>
+      t.state === 'open' &&
+      ((t.type === 'noc' && t.payload.odpId === nodeId) || (t.type === 'feeder' && t.payload.odcId === nodeId)),
   );
-  if (!ticket) return { ok: false, reason: `Tidak ada alarm NOC aktif di ${odpId}.` };
+  if (!ticket) return { ok: false, reason: `Tidak ada alarm NOC aktif di ${nodeId}.` };
   if (ticket.payload.dispatched) return { ok: false, reason: 'Teknisi sudah di jalan.' };
   ticket.payload.dispatched = true;
-  pushEvent(game, { type: 'dispatch', ticket, odpId });
+  pushEvent(game, { type: 'dispatch', ticket, odpId: nodeId });
   return { ok: true, ticket };
 }
 
@@ -566,6 +627,15 @@ export function resolveNoc(game, ticketId) {
   const ticket = game.tickets.find((t) => t.id === ticketId);
   if (!ticket || ticket.state !== 'open') return null;
   game.stats.fixed += 1;
+  if (ticket.type === 'feeder') {
+    const odps = affectedOdps(game, ticket.payload.odcId);
+    return complete(game, ticketId, {
+      reward: 520_000 + 140_000 * odps.length,
+      sla: 5,
+      reputation: 6,
+      note: `Feeder ${ticket.payload.odcId} dipulihkan, ${odps.length} ODP menyala lagi`,
+    });
+  }
   return complete(game, ticketId, {
     reward: 520_000,
     sla: 3,
@@ -666,18 +736,18 @@ export function applyConfigResult(game, result) {
 
 // ------------------------------------------------------------------ delegasi ke kru
 
-const TICKET_SKILL = { noc: 'noc', soc: 'security', config: 'engineer' };
+const TICKET_SKILL = { noc: 'noc', feeder: 'noc', soc: 'security', config: 'engineer' };
 /** Lama kerja dasar (detik game) sebelum dikali faktor level kru. NOC ditambah waktu jalan van. */
-const DELEGATE_BASE = { noc: 15, soc: 12, config: 40 };
+const DELEGATE_BASE = { noc: 15, feeder: 18, soc: 12, config: 40 };
 /** Hadiah tiket konfigurasi yang diselesaikan kru (tanpa lab, jadi sedikit lebih kecil). */
 const DELEGATE_CONFIG_REWARD = 0.8;
 const VAN_SPEED = 26;
 
-/** Perkiraan waktu jalan van dari data center ke ODP (garis lurus x 1,4 untuk belokan jalan). */
+/** Perkiraan waktu jalan van dari data center ke node tiket (garis lurus x 1,4 untuk belokan jalan). */
 function travelSeconds(game, ticket) {
-  const odp = game.topology.nodes.get(ticket.payload.odpId);
-  if (!odp) return 10;
-  const d = Math.hypot(odp.x - game.topology.pop.x, odp.z - game.topology.pop.z) * 1.4;
+  const node = game.topology.nodes.get(alarmNodeId(ticket));
+  if (!node) return 10;
+  const d = Math.hypot(node.x - game.topology.pop.x, node.z - game.topology.pop.z) * 1.4;
   return Math.max(8, Math.round(d / (VAN_SPEED * modifiers(game.weather).vanSpeedMul)));
 }
 
@@ -693,11 +763,13 @@ export function delegationInfo(game, ticketId) {
   if (game.tutorial?.active || ticket.practice) return { ok: false, reason: 'Latihan tutorial dikerjakan sendiri.' };
   if (ticket.payload.delegate) return { ok: false, reason: 'Sudah diserahkan ke kru.' };
   if (ticket.type === 'noc' && ticket.payload.dispatched) return { ok: false, reason: 'Teknisi sudah di jalan.' };
+  if (ticket.type === 'feeder' && ticket.payload.dispatched) return { ok: false, reason: 'Teknisi sudah di jalan.' };
   const member = freeCrew(game, skill)[0];
   if (!member) return { ok: false, reason: `Belum ada ${SKILLS[skill].label} yang bebas.`, skill };
-  const travel = ticket.type === 'noc' ? travelSeconds(game, ticket) : 0;
+  const field = ticket.type === 'noc' || ticket.type === 'feeder';
+  const travel = field ? travelSeconds(game, ticket) : 0;
   const work = Math.max(3, Math.round(DELEGATE_BASE[ticket.type] * LEVEL_FACTOR[member.level]));
-  const success = ticket.type === 'noc' ? 1 : LEVEL_SUCCESS[member.level];
+  const success = field ? 1 : LEVEL_SUCCESS[member.level];
   const seconds = travel + work;
   return { ok: true, member, skill, travel, work, seconds, success, late: game.elapsed + seconds >= ticket.deadline };
 }
@@ -715,7 +787,7 @@ export function delegateTicket(game, ticketId) {
     doneAt,
     success: info.success,
   };
-  if (ticket.type === 'noc') ticket.payload.dispatched = true; // pemain tidak bisa mengirim van kedua
+  if (ticket.type === 'noc' || ticket.type === 'feeder') ticket.payload.dispatched = true; // pemain tidak bisa mengirim van kedua
   claimCrew(game, info.skill, { kind: 'tiket', ref: ticket.id, label: `Menangani ${ticket.targetId}`, doneAt });
   pushEvent(game, { type: 'delegated', ticket, member: info.member, travel: info.travel, work: info.work });
   return { ok: true, ...info };
@@ -735,7 +807,7 @@ function finishDelegation(game, ticket) {
   const roll = (hashString(`${ticket.id}:${d.memberId}:${ticket.payload.attempts ?? 0}`) % 1000) / 1000;
   const ok = roll < d.success;
 
-  if (ticket.type === 'noc') {
+  if (ticket.type === 'noc' || ticket.type === 'feeder') {
     resolveNoc(game, ticket.id);
     return;
   }
@@ -779,11 +851,23 @@ export function stepDelegations(game) {
   }
 }
 
+/** Kualitas layanan tiap pelanggan terpasang: ODP mati = putus, selain itu tingkat redaman. */
+function serviceTiers(game) {
+  const tiers = new Map();
+  for (const house of game.topology.houses) {
+    if (!house.installed) continue;
+    const odp = game.topology.nodes.get(house.odpId);
+    if (!odp) continue;
+    tiers.set(house.id, isLive(game, odp) ? (odpSignal(game, odp)?.tier ?? 'sehat') : 'mati');
+  }
+  return tiers;
+}
+
 function endDay(game) {
   // Tagihan pelanggan per paket; yang telat bayar menunggu keputusan pemain.
-  const bill = billDay(game);
+  const bill = billDay(game, serviceTiers(game));
   const passive = bill.paid + bill.carried;
-  const opex = DAILY_OPEX;
+  const opex = DAILY_OPEX + gensetDaily(game);
   game.money += passive - opex;
   game.today.expense += opex;
   // Gaji kru rekrutan menumpuk tiap hari dan dibayar saat gajian (tidak berlaku di tantangan satu hari).
@@ -800,6 +884,8 @@ function endDay(game) {
     day: game.day,
     passive,
     opex,
+    genset: gensetDaily(game),
+    power: powerSummary(game),
     tickets: game.today.completed,
     subscribers: game.subscribers,
     bill,

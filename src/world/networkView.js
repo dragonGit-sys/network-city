@@ -105,6 +105,67 @@ export function createNetworkView(scene, topology) {
     labels.set(node.id, { node, el, height, visible: false });
   }
 
+  /** Menara SUTET: rangka baja berkaki empat, dua lengan, dan lampu merah di puncak. */
+  function buildTower(node) {
+    const g = new THREE.Group();
+    const steel = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.35, color: 0x9aa39d, flatShading: true });
+    const height = 26;
+    const baseHalf = 2.6;
+    const topHalf = 0.9;
+
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(baseHalf * 2 + 1.6, 0.5, baseHalf * 2 + 1.6), concrete);
+    pad.position.y = 0.25;
+    pad.receiveShadow = true;
+    g.add(pad);
+
+    // Empat kaki mengecil ke atas, dihubungkan ruji silang tiap 4 m.
+    const legOffset = (y) => {
+      const t = y / height;
+      const half = baseHalf + (topHalf - baseHalf) * t;
+      return half;
+    };
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, height, 4), steel);
+      leg.position.set(sx * (baseHalf - 0.2), height / 2, sz * (baseHalf - 0.2));
+      // sedikit miring ke dalam supaya puncak bertemu.
+      leg.rotation.z = -sx * Math.atan((baseHalf - topHalf) / height);
+      leg.rotation.x = sz * Math.atan((baseHalf - topHalf) / height);
+      leg.castShadow = true;
+      g.add(leg);
+    }
+    for (let y = 4; y < height; y += 4) {
+      const half = legOffset(y);
+      for (const rot of [0, Math.PI / 2]) {
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.09, 0.09), steel);
+        brace.position.set(0, y, 0);
+        brace.rotation.y = rot;
+        g.add(brace);
+      }
+    }
+
+    // Dua lengan menyilang di puncak dengan isolator gantung.
+    for (const [y, span] of [[height - 2.2, 9], [height - 5.4, 7.4]]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(span, 0.22, 0.22), steel);
+      arm.position.y = y;
+      arm.castShadow = true;
+      g.add(arm);
+      for (const x of [-span / 2 + 0.4, span / 2 - 0.4]) {
+        const string = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.4, 5), insulator);
+        string.position.set(x, y - 0.9, 0);
+        g.add(string);
+        const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 4), dropCable);
+        wire.position.set(x, y - 1.9, 0);
+        g.add(wire);
+      }
+    }
+
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), new THREE.MeshStandardMaterial({ color: DANGER, emissive: DANGER, emissiveIntensity: 1.2, toneMapped: false }));
+    beacon.position.y = height + 0.4;
+    g.add(beacon);
+
+    return g;
+  }
+
   function buildOdp(node) {
     const g = new THREE.Group();
     // Tiang beton dengan pondasi, lengan atas, isolator, dan kotak ODP yang
@@ -378,7 +439,7 @@ export function createNetworkView(scene, topology) {
       if (i >= 0) pickables.splice(i, 1);
       disposeMesh(node.mesh);
     }
-    const mesh = node.kind === 'pop' ? buildPop(node) : node.kind === 'odc' ? buildOdc(node) : buildOdp(node);
+    const mesh = node.kind === 'pop' ? buildPop(node) : node.kind === 'odc' ? buildOdc(node) : node.kind === 'tower' ? buildTower(node) : buildOdp(node);
     mesh.position.set(node.x, 0, node.z);
     mesh.rotation.y = node.rot ?? 0;
     mesh.traverse((o) => {
@@ -392,7 +453,7 @@ export function createNetworkView(scene, topology) {
     node.mesh = mesh;
     mesh.visible = !blueprintOn; // mode blueprint menggambar node sebagai cakram, bukan model 3D
     pickables.push(mesh);
-    if (!labels.has(node.id)) makeLabel(node, node.kind === 'pop' ? POP_HEIGHT + 3 : node.kind === 'odc' ? 4.6 : 9.2);
+    if (!labels.has(node.id)) makeLabel(node, node.kind === 'pop' ? POP_HEIGHT + 3 : node.kind === 'odc' ? 4.6 : node.kind === 'tower' ? 27.5 : 9.2);
     const label = labels.get(node.id);
     label.node = node;
     label.el.dataset.plan = node.status === 'plan' ? 'true' : 'false';
@@ -455,6 +516,7 @@ export function createNetworkView(scene, topology) {
   let poleList = [];
   const poleFree = new THREE.Color(0xd7e7a6);
   const poleUsed = new THREE.Color(0xa7aca4);
+  const poleShared = new THREE.Color(0x7fd0c8); // tiang yang menopang kabel kedua
 
   function setPoles(poles) {
     poleList = poles.slice(0, POLE_CAPACITY);
@@ -466,7 +528,7 @@ export function createNetworkView(scene, topology) {
       const k = construction.poleScale(pole); // 1 kecuali tiang yang baru ditegakkan
       m.compose(p.set(pole.x, 0, pole.z), q.identity(), s.set(1, 7.6 * k, 1));
       poleShafts.setMatrixAt(i, m);
-      poleShafts.setColorAt(i, pole.used ? poleUsed : poleFree);
+      poleShafts.setColorAt(i, (pole.cables ?? 0) > 1 ? poleShared : pole.used ? poleUsed : poleFree);
       m.compose(p.set(pole.x, 7.2 * k, pole.z), q.identity(), s.set(1, 1, 1));
       poleArms.setMatrixAt(i, m);
     });
@@ -543,8 +605,9 @@ export function createNetworkView(scene, topology) {
     const from = topology.nodes.get(work.from);
     const to = topology.nodes.get(work.targetId);
     const anchors = [];
-    const a0 = anchorOf(from) ?? { ...work.points[0], y: 7 };
-    anchors.push(a0);
+    // Sadapan: kabel baru menempel di tiang feeder induk, bukan di kabinet induk.
+    if (work.tap) anchors.push({ x: work.tap.x, y: 7.3, z: work.tap.z });
+    else anchors.push(anchorOf(from) ?? { ...work.points[0], y: 7 });
     const spots = work.poleSpots?.length ? work.poleSpots : [];
     for (const s of spots) anchors.push({ x: s.x, y: 7.3, z: s.z });
     anchors.push(anchorOf(to) ?? { ...work.points[work.points.length - 1], y: 7 });
@@ -556,7 +619,8 @@ export function createNetworkView(scene, topology) {
     const from = topology.nodes.get(work.from);
     const to = topology.nodes.get(work.targetId);
     const pts = [];
-    if (from) pts.push({ x: from.x, z: from.z });
+    if (work.tap) pts.push({ x: work.tap.x, z: work.tap.z });
+    else if (from) pts.push({ x: from.x, z: from.z });
     for (const s of work.poleSpots ?? []) pts.push({ x: s.x, z: s.z });
     if (to) pts.push({ x: to.x, z: to.z });
     return pts.length >= 2 ? pts : work.points;
@@ -576,7 +640,7 @@ export function createNetworkView(scene, topology) {
   function startWork(work) {
     if (!work.points || work.points.length < 2) return;
     const aerial = work.mode !== 'galian';
-    const feeder = work.kind === 'feeder';
+    const feeder = work.kind === 'feeder' || work.kind === 'upgrade';
     const color = feeder ? FEEDER : ACCENT;
     const route = aerial ? chainPoints(work) : work.points;
     const overlay = new THREE.Mesh(
@@ -631,7 +695,7 @@ export function createNetworkView(scene, topology) {
     construction.finishWork(work);
     if (!work.points || work.points.length < 2) return;
     const aerial = work.mode !== 'galian';
-    const feeder = work.kind === 'feeder';
+    const feeder = work.kind === 'feeder' || work.kind === 'upgrade';
     const color = feeder ? FEEDER : ACCENT;
     if (aerial) {
       const tube = new THREE.Mesh(

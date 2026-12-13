@@ -399,14 +399,56 @@ p {
   left: var(--s3);
   width: var(--queue-w);
   max-height: calc(100% - var(--topbar-h) - 128px);
-  display: flex;
-  flex-direction: column;
+  display: flex;  flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   z-index: 15;
   overflow: hidden;
   transition: opacity var(--t-med) var(--ease), transform var(--t-med) var(--ease);
+}
+
+.queue[data-min='true'] {
+  display: none;
+}
+
+.queue-head-actions {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+
+.queue-head-actions .link-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+.queue-chip {
+  position: absolute;
+  top: calc(var(--topbar-h) + var(--s3));
+  left: var(--s3);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.queue-chip .badge {
+  min-width: 20px;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .queue-chip {
+    display: none;
+  }
 }
 
 .queue-head {
@@ -668,6 +710,103 @@ p {
 .panel-lede strong {
   color: var(--text);
   font-weight: 500;
+}
+
+/* Shop: tab kategori di atas, kartu barang di bawah. */
+.shop-tabs {
+  display: flex;
+  gap: var(--s1);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.shop-tab {
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  min-height: 36px;
+}
+
+.shop-tab[aria-selected='true'] {
+  background: var(--surface-3);
+  border-color: var(--line-strong, var(--line));
+  color: var(--text);
+}
+
+.shop-hint {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin: 0;
+}
+
+.shop-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.shop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  width: 100%;
+}
+
+.shop-card:hover {
+  border-color: var(--accent);
+}
+
+.shop-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.shop-head b {
+  font-weight: 500;
+}
+
+.shop-price {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.shop-specs,
+.shop-note {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.shop-lock {
+  font-size: var(--fs-xs);
+  color: var(--amber);
+}
+
+.shop-card[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+.shop-card[aria-disabled='true'] .shop-price {
+  color: var(--muted);
+}
+
+.shop-foot {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin: 0;
 }
 
 .steps {
@@ -1245,6 +1384,34 @@ p {
   color: var(--text);
 }
 
+/* Chip alat aktif di ujung toolbar: klik atau Esc untuk kembali ke Periksa. */
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+.tool-chip[hidden] {
+  display: none;
+}
+
+.tool-chip kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+
 .tool-icon {
   font-size: 15px;
   line-height: 1;
@@ -1445,6 +1612,23 @@ p {
 }
 
 .overlay[hidden] {
+  display: none;
+}
+
+/* Modal layar penuh menutupi peta: panel simpul, kartu saran, langkah tutorial,
+   toast dan antrean di belakangnya disembunyikan supaya tidak menembus tepi
+   kartu modal — berlaku untuk dialog cerita dan data center. */
+#app:has(#overlay:not([hidden])) .guide-stack,
+#app:has(#overlay:not([hidden])) .tut-card,
+#app:has(#overlay:not([hidden])) #panel,
+#app:has(#overlay:not([hidden])) .toasts,
+#app:has(.dc-modal:not([hidden])) .guide-stack,
+#app:has(.dc-modal:not([hidden])) .tut-card,
+#app:has(.dc-modal:not([hidden])) #panel,
+#app:has(.dc-modal:not([hidden])) .toasts,
+#app:has(.dc-modal:not([hidden])) #queue,
+#app:has(.dc-modal:not([hidden])) .queue-chip,
+#app:has(.dc-modal:not([hidden])) .brand {
   display: none;
 }
 
@@ -2305,7 +2489,7 @@ p {
   /* Jam memakai lebar isinya; kalau ikut menyusut, angka 19px menimpa tombol 1×. */
   flex: 0 0 auto;
   min-width: 56px;
-  max-width: 108px;
+  max-width: none;
 }
 
 .dock-time .dock-btn {
@@ -2687,6 +2871,8 @@ p {
 @media (max-width: 1180px) {
   .metric-note { display: none; }
   .brand-loc { max-width: 32vw; }
+  .dock-time { gap: 10px; }
+  .dock-time .dock-btn { min-width: 36px; }
 }
 
 @media (max-width: 1040px) {
@@ -2728,8 +2914,13 @@ p {
 
   .dock {
     left: var(--s2);
-    bottom: calc(var(--s2) + 62px + env(safe-area-inset-bottom));
+    bottom: calc(var(--s2) + 84px + env(safe-area-inset-bottom));
     width: min(300px, calc(100vw - 80px));
+  }
+
+  .dock-time {
+    row-gap: 6px;
+    column-gap: 8px;
   }
 
   .toolbar {
@@ -4093,6 +4284,17 @@ p {
   }
 }
 
+@media (max-width: 1180px) and (min-width: 901px) {
+  /* Tablet: dock memakai sisi kiri bawah, jadi saran tampil di bawah bar atas seperti di ponsel. */
+  .guide-stack {
+    left: var(--s2);
+    right: var(--s2);
+    top: calc(var(--topbar-h) + 84px);
+    bottom: auto;
+    width: auto;
+  }
+}
+
 @media (max-width: 900px) {
   /* Ponsel: bawah layar dipenuhi panel, dock, dan toolbar, jadi saran tampil di bawah bar atas. */
   .guide-stack {
@@ -4722,6 +4924,22 @@ li.dc-more {
 }
 
 .dc-note[data-tone='warn'] { color: var(--amber); }
+.dc-note[data-tone='bad'] { color: var(--danger-soft); }
+
+/* Catatan peringatan di kartu panel: redaman, feeder putus, prasyarat. */
+.panel-note {
+  margin: 0 0 var(--s2);
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.panel-note[data-tone='warn'] { border-color: var(--warn); color: var(--warn); }
+.panel-note[data-tone='bad'] { border-color: var(--danger); color: var(--danger-soft); }
 .dc-faint { color: var(--muted-dim); font-size: var(--fs-xs); }
 
 .dc-bar {
@@ -5141,6 +5359,21 @@ li.dc-more {
   align-items: center;
   gap: var(--s2);
   flex-wrap: wrap;
+}
+
+.dc-odc[data-live="false"] {
+  border-color: var(--danger);
+  background: rgba(242, 103, 95, 0.1);
+}
+
+.dc-signal tr[data-tier="kritis"] td:last-child {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.dc-signal tr[data-tier="mati"] td:last-child {
+  color: var(--danger);
+  font-weight: 600;
 }
 
 .dc-odc h4 {

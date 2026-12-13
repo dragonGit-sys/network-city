@@ -80,7 +80,7 @@ export function createMinimap(canvas, { roads, areas = [], bounds, onNavigate, r
   }
   renderBase();
 
-  let state = { frame: null, odps: [], alarms: new Set(), active: null, pop: null };
+  let state = { frame: null, odps: [], alarms: new Set(), deadOdcs: [], active: null, pop: null };
 
   function draw() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -98,10 +98,27 @@ export function createMinimap(canvas, { roads, areas = [], bounds, onNavigate, r
       ctx.arc(u, v, r, 0, Math.PI * 2);
       ctx.fill();
     }
+    // ODC yang uplink-nya putus: cincin merah, tidak berdenyut.
+    for (const odc of state.deadOdcs ?? []) {
+      const [u, v] = tf.toMap(odc.x, odc.z);
+      ctx.strokeStyle = '#f2675f';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(u, v, 4.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(u - 3, v - 3);
+      ctx.lineTo(u + 3, v + 3);
+      ctx.moveTo(u + 3, v - 3);
+      ctx.lineTo(u - 3, v + 3);
+      ctx.stroke();
+    }
     if (state.active) {
       const odp = state.odps.find((o) => o.id === state.active);
-      if (odp) {
-        const [u, v] = tf.toMap(odp.x, odp.z);
+      const odc = odp ? null : (state.deadOdcs ?? []).find((o) => o.id === state.active);
+      const spot = odp ?? odc;
+      if (spot) {
+        const [u, v] = tf.toMap(spot.x, spot.z);
         ctx.strokeStyle = '#f2a63f';
         ctx.lineWidth = 1.5;
         ctx.beginPath();

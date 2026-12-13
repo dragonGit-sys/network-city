@@ -261,4 +261,4 @@ export function pathMeters(points) {
 }
 
 /** Ukuran tapak (radius, meter) tiap jenis objek jaringan. */
-export const FOOTPRINT = { pop: 10, odc: 1.5, odp: 0.9, pole: 0.45 };
+export const FOOTPRINT = { pop: 10, odc: 1.5, odp: 0.9, pole: 0.45, tower: 3.2 };

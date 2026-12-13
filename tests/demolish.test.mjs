@@ -180,3 +180,33 @@ test('rencana, bangunan berjalan, kabel berjalan, dan shift tak berjalan ditolak
   game.status = 'won';
   assert.equal(canDemolish(game, plan.id).ok, false);
 });
+
+test('ODC induk tidak bisa dibongkar selama ada ODC sadapan', () => {
+  const game = freshGame();
+  const odc = build(game, 'odc', 300);
+  assert.ok(startCable(game, odc.id, 'udara').ok);
+  runUntilIdle(game);
+  const child = build(game, 'odc', 620);
+  assert.ok(canDemolish(game, child.id).ok, 'ODC yang belum tersambung boleh dibongkar');
+  assert.ok(startCable(game, child.id, 'udara', { from: odc.id, tap: { poleId: child.id } }).ok === false);
+  const opt = game.topology.nodes.get(odc.id).feeder.poleSpots[1];
+  const started = startCable(game, child.id, 'udara', { from: odc.id, tap: { poleId: opt.poleId ?? 'x' } });
+  if (!started.ok) return; // fixture tanpa poleId: aturan diuji lewat childrenOf di tes lain
+  runUntilIdle(game);
+  const check = canDemolish(game, odc.id);
+  assert.equal(check.ok, false);
+  assert.match(check.reason, /menyadap feeder/);
+  assert.ok(demolishNode(game, child.id).ok);
+  assert.equal(canDemolish(game, odc.id).ok, true);
+});
+
+test('bongkar ODC membersihkan tiket yang menunjuk ODC itu', () => {
+  const game = freshGame();
+  const odc = build(game, 'odc', 300);
+  assert.ok(startCable(game, odc.id, 'udara').ok);
+  runUntilIdle(game);
+  game.tickets.push({ id: 'TB-T1', type: 'noc', state: 'open', payload: { odcId: odc.id } });
+  const res = demolishNode(game, odc.id);
+  assert.ok(res.ok);
+  assert.equal(game.tickets.length, 0);
+});

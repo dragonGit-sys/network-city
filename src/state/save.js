@@ -63,6 +63,7 @@ export function serializeGame(game, { now = Date.now() } = {}) {
       odcs: t.odcs.map(plainNode),
       odps: t.odps.map(plainNode),
       poles: t.poles.map(plainNode),
+      towers: (t.towers ?? []).map(plainNode),
       installed: t.houses.filter((h) => h.installed).map((h) => [h.id, h.odpId]),
     },
   };
@@ -121,7 +122,7 @@ export function isValidSave(data, topology = null) {
  * berlangganan (data statis kota tidak disentuh). Dipakai "Ulangi level".
  */
 export function resetTopology(t) {
-  for (const n of [...t.odcs, ...t.odps]) {
+  for (const n of [...t.odcs, ...t.odps, ...(t.towers ?? [])]) {
     t.nodes.delete(n.id);
     t.site?.removeObstacle(n.id);
   }
@@ -129,7 +130,8 @@ export function resetTopology(t) {
   t.odcs = [];
   t.odps = [];
   t.poles = [];
-  t.counters = { odc: 0, odp: 0, pole: 0 };
+  t.towers = [];
+  t.counters = { odc: 0, odp: 0, pole: 0, tower: 0 };
   for (const h of t.houses) {
     h.installed = false;
     h.odpId = null;
@@ -145,7 +147,7 @@ export function restoreGame(game, data, { reset = false } = {}) {
   const t = game.topology;
   if (!isValidSave(data, t)) return null;
   if (reset) resetTopology(t);
-  if (t.odcs.length || t.odps.length || t.poles.length) return null; // harus topologi segar
+  if (t.odcs.length || t.odps.length || t.poles.length || (t.towers ?? []).length) return null; // harus topologi segar
   game.levelSnapshot = data.levelSnapshot ? plain(data.levelSnapshot) : null;
 
   for (const key of GAME_FIELDS) {
@@ -163,11 +165,13 @@ export function restoreGame(game, data, { reset = false } = {}) {
   game.region = sanitizeRegion(game.region);
   if (game.region !== DEFAULT_REGION) relocatePop(t, REGIONS[game.region].at);
 
-  t.counters = { ...t.counters, ...plain(data.topology.counters) };
+  t.counters = { ...t.counters, tower: 0, ...plain(data.topology.counters) };
   t.odcs = data.topology.odcs.map((n) => ({ ...plain(n) }));
   t.odps = data.topology.odps.map((n) => ({ ...plain(n), houses: [] }));
   t.poles = data.topology.poles.map((n) => ({ ...plain(n) }));
-  for (const node of [...t.odcs, ...t.odps]) {
+  // Menara SUTET ditambahkan belakangan: simpanan lama tidak punya daftarnya.
+  t.towers = (data.topology.towers ?? []).map((n) => ({ ...plain(n) }));
+  for (const node of [...t.odcs, ...t.odps, ...t.towers]) {
     t.nodes.set(node.id, node);
     t.site?.addObstacle(node.id, node.x, node.z, FOOTPRINT[node.kind] ?? 1);
   }

@@ -24,18 +24,23 @@ import {
   ODP_SPLIT,
   linkBudget,
 } from '../state/network.js';
+import { coresCarried, feederLength, tapsOnPath, pathMode, cableSources, upgradeOffers, odpSignal, BUILD_SECONDS } from '../state/build.js';
+import { signalBreakdown, TIER_LABEL, SERVICE_REBATE } from '../state/signal.js';
+import { isLive } from '../state/dependency.js';
+import { shopCatalog, SHOP_TABS } from '../state/shop.js';
+import { TOWER_RADIUS, TOWER_SPAN_RADIUS, GENSET_COST_PER_DAY, poweredOdcs } from '../state/power.js';
 import { ODP_RADIUS } from '../state/topology.js';
 import { regionOf } from '../state/regions.js';
 import { contactFor, stageOf, PLANS } from '../state/citizens.js';
 import { avatarSvg, clockAt } from './citizen.js';
 import { icon } from './icons.js';
 
-const KIND_LABEL = { rtnet: 'RT/RW net', noc: 'NOC', soc: 'SOC', config: 'Konfigurasi' };
+const KIND_LABEL = { rtnet: 'RT/RW net', noc: 'NOC', feeder: 'Feeder putus', soc: 'SOC', config: 'Konfigurasi' };
 const SKILL_LABEL = { noc: 'Teknisi NOC', security: 'Security', engineer: 'Network Engineer' };
-const TONE = { rtnet: 'var(--rtnet)', noc: 'var(--noc)', soc: 'var(--soc)', config: 'var(--config)' };
+const TONE = { rtnet: 'var(--rtnet)', noc: 'var(--noc)', feeder: 'var(--noc)', soc: 'var(--soc)', config: 'var(--config)' };
 const MODE_LABEL = { udara: 'kabel udara', galian: 'galian tanah' };
 const CABLE_LABEL = { feeder: `Feeder ${FEEDER_CORES} core`, distribusi: `Distribusi ${DIST_CORES} core` };
-const NODE_TITLE = { pop: 'Data center', odc: 'ODC', odp: 'Tiang ODP' };
+const NODE_TITLE = { pop: 'Data center', odc: 'ODC', odp: 'Tiang ODP', pole: 'Tiang penyangga', tower: 'Menara SUTET' };
 
 const esc = (text) =>
   String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -97,7 +102,7 @@ export function createPanels(root, { onAction, onCommand }) {
           <p class="backbone-note">${MODE_LABEL[work.mode]} ${work.meters} m dari ${work.from} → ${work.targetId}${work.poleSpots.length ? ` · ${work.poleSpots.length} tiang penyangga` : ''}.</p>
         </div>`;
     }
-    if (node.fed) return '';
+    if (node.fed) return node.kind === 'odc' ? upgradeSection(game, node) : '';
     const plan = cablePlan(game, node.id);
     if (!plan) return '';
     if (plan.blocked && !plan.udara) {
@@ -108,6 +113,36 @@ export function createPanels(root, { onAction, onCommand }) {
       ? `Memakai 1 core feeder + 1 port PON OLT (${ponUsed(game)}/${OLT_PON_PORTS} terpakai).`
       : `Memakai 1 output splitter 1:${ODC_SPLIT} di ${plan.from} (${plan.odc.outputsUsed}/${plan.odc.outputs})${plan.module ? ` · output penuh, tambah modul splitter ${rupiah(plan.module.cost)}` : ''}.`;
     const poles = plan.udara.poles;
+    const sources = isFeeder ? cableSources(game, node.id, { cores: plan.cores }) : [];
+    const sourceList = sources.length > 1
+      ? `
+        <div class="offer-block" data-block="sumber">
+          <span class="backbone-kicker">Sumber kabel</span>
+          ${sources
+            .map(
+              (s) => `
+            <button class="choiceoffer" data-action="cable-source:${s.from}${s.tap ? `@${s.tap.poleId}` : ''}" type="button" ${s.blocked ? 'disabled' : ''}>
+              <span><b>${s.label}</b><em>${s.blocked ?? `${rupiah(s.cost)} · ${s.meters} m · Rx ${decibel(s.design)} (${TIER_LABEL[s.tier] ?? 'baru'})${s.savings ? ` · hemat ${rupiah(s.savings.cost)}` : ''}`}</em></span>
+              ${s.from === plan.from && Boolean(plan.tap) === Boolean(s.tap) ? '<i class="offer-tag">dipakai</i>' : ''}
+            </button>`,
+            )
+            .join('')}
+        </div>`
+      : '';
+    const cores = isFeeder && plan.coreOptions
+      ? `
+        <div class="offer-block" data-block="core">
+          <span class="backbone-kicker">Ukuran core feeder</span>
+          <div class="chip-row">
+            ${plan.coreOptions
+              .map(
+                (c) => `<button class="chip" data-action="cable-cores:${c.cores}" type="button" ${c.enough ? '' : 'disabled'} ${c.selected ? 'aria-pressed="true"' : ''}>${c.cores} core</button>`,
+              )
+              .join('')}
+          </div>
+          <p class="backbone-note">${coresCarried(game, node.id)} core dipakai pohon ODC ini. Kabel kecil cukup untuk ODC kecil; naikkan nanti lewat upgrade.</p>
+        </div>`
+      : '';
     return `
       <div class="backbone">
         <div class="backbone-head">
@@ -116,6 +151,7 @@ export function createPanels(root, { onAction, onCommand }) {
         </div>
         <p class="backbone-note">${core}</p>
         ${plan.blocked ? `<p class="backbone-note" data-tone="bad">${plan.blocked}</p>` : ''}
+        ${sourceList}${cores}
         <div class="choice-grid">
           <button class="choice" data-action="cable:udara" data-preview="udara" type="button" ${plan.blocked ? 'disabled' : ''}>
             <span><b>Kabel udara</b><em>${rupiah(plan.udara.cost)} · ${durasi(plan.udara.seconds)} · ${poles.fresh} tiang baru${poles.reused ? `, ${poles.reused} tiang kamu dipakai` : ''}</em></span>
@@ -126,15 +162,78 @@ export function createPanels(root, { onAction, onCommand }) {
         </div>
         <div class="route-edit">
           <button class="btn" data-action="cable-flip" type="button" ${plan.blocked ? 'disabled' : ''} title="Pindahkan seluruh rute dan tiangnya ke bahu jalan seberang">${icon('swap', { size: 14 })} Pindah ke seberang jalan</button>
+          ${plan.tap || !isFeeder ? '' : `<button class="btn" data-action="cable-share-poles" type="button" title="Tempelkan kabel ke tiang milik kabel lain bila jaraknya wajar">${icon('pole', { size: 14 })} Pakai tiang yang sudah ada</button>`}
           ${plan.edited ? '<button class="btn btn-ghost" data-action="cable-reset" type="button">Kembalikan otomatis</button>' : ''}
         </div>
-        <p class="backbone-note">${plan.edited ? '<b>Rute diatur manual.</b> ' : ''}Pita menyala = rute kabel di bahu jalan, tiang kuning = tiang baru. <b>Drag tiang kuning</b> di peta untuk menggesernya, misalnya ke bahu seberang supaya sejajar. Bisa juga tekan 5 lalu drag dari sumber ke sini.</p>
+        <p class="backbone-note">${plan.edited ? '<b>Rute diatur manual.</b> ' : ''}Pita menyala = rute kabel di bahu jalan, tiang kuning = tiang baru, tiang putih = tiang bersama kabel lain. <b>Drag tiang kuning</b> di peta untuk menggesernya, misalnya ke bahu seberang supaya sejajar. Bisa juga buka Shop (2) › Kabel lalu drag dari sumber ke sini${isFeeder ? ', termasuk mulai dari tiang feeder lain' : ''}.</p>
+      </div>`;
+  }
+
+  /** Bagian upgrade untuk ODC yang feedernya sudah jalan. */
+  function upgradeSection(game, node) {
+    const work = workFor(game, node.id);
+    if (work?.kind === 'upgrade') {
+      return `
+        <div class="backbone">
+          <div class="backbone-head">
+            <span class="backbone-kicker">Upgrade feeder</span>
+            <strong data-live="bb-eta">${durasi(work.doneAt - game.elapsed)}</strong>
+          </div>
+          <div class="progress"><div class="progress-track"><i data-live="bb-bar" style="width:0%"></i></div></div>
+          <p class="backbone-note">${work.meters} m · ${work.cores} core · ${MODE_LABEL[work.mode]}${work.mode !== node.feeder?.mode ? ' · pindah ke galian' : ''}. Pelanggan tetap tersambung selama pekerjaan.</p>
+        </div>`;
+    }
+    const feeder = node.feeder;
+    const offers = upgradeOffers(game, node.id);
+    if (!feeder) return '';
+    const sig = signalBreakdown({
+      feederKm: feederLength(game, node.id) / 1000,
+      taps: tapsOnPath(game, node.id) + (feeder.tap ? 1 : 0),
+      mode: feeder.mode,
+      weather: game.weather?.kind ?? 'cerah',
+    });
+    return `
+      <div class="backbone">
+        <div class="backbone-head">
+          <span class="backbone-kicker">Feeder</span>
+          <strong>${feeder.meters} m · ${feeder.cores ?? FEEDER_CORES} core · ${MODE_LABEL[feeder.mode]}</strong>
+        </div>
+        <p class="backbone-note">Sinyal ke ODC: ${TIER_LABEL[sig.tier]} (${decibel(sig.effective)})${feeder.tap ? ' · sadapan' : ''}${feeder.trunk ? ` · ${Math.round(feeder.trunk)} m di feeder induk` : ''}.</p>
+        ${work ? `<p class="backbone-note" data-tone="bad">Ada pekerjaan kabel aktif di ${node.id}; upgrade menunggu.</p>` : ''}
+        <div class="offer-block" data-block="upgrade">
+          <span class="backbone-kicker">Upgrade</span>
+          ${offers
+            .map(
+              (o) => `
+            <button class="choiceoffer" data-action="cable-upgrade:${o.cores}:${o.mode}" type="button" ${work ? 'disabled' : ''}>
+              <span><b>${o.label}</b><em>${rupiah(o.cost)} · ${durasi(o.seconds)}${o.mode === 'galian' ? ' · tahan cuaca' : ' · core lebih lega'}</em></span>
+            </button>`,
+            )
+            .join('') || '<p class="backbone-note">Feeder sudah 96 core galian: tidak ada yang bisa dinaikkan.</p>'}
+        </div>
       </div>`;
   }
 
   function planBody(node, ctx) {
     const info = planInfo(ctx.game, node.id);
     const isOdp = node.kind === 'odp';
+    const isTower = node.kind === 'tower';
+    if (isTower) {
+      return `
+      <div class="panel-body">
+        <p class="panel-lede"><strong>Rencana menara.</strong> Drag ikon di peta untuk mencari titik di bahu jalan. Menara memberi listrik ke ODC dalam ${TOWER_RADIUS} m dan menghapus kebutuhan tiang di ${TOWER_SPAN_RADIUS} m sekitarnya.</p>
+        <div class="readout">
+          ${cell('Radius tenaga', `${TOWER_RADIUS} m`)}
+          ${cell('Bentang tanpa tiang', `${TOWER_SPAN_RADIUS} m`)}
+          ${cell('Biaya pasang', rupiah(info.cost))}
+          ${cell('Waktu bangun', `${BUILD_SECONDS.tower} dtk oleh kru Lapangan`)}
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" data-action="confirm" type="button">Pasang menara · ${rupiah(info.cost)}</button>
+          <button class="btn btn-ghost" data-action="cancel-plan" type="button">Batal</button>
+        </div>
+      </div>`;
+    }
     const source = info?.source
       ? `${info.source.meters} m dari ${info.source.from}`
       : isOdp
@@ -172,7 +271,7 @@ export function createPanels(root, { onAction, onCommand }) {
         </div>
         <div class="btn-row">
           <button class="btn btn-primary" data-action="dc-open" type="button">Masuk data center</button>
-          <button class="btn" data-action="tool:odc" type="button">Bangun ODC</button>
+          <button class="btn" data-action="shop:pick:odc" type="button">Buka Shop</button>
           <button class="btn" data-action="focus" type="button">Fokus kamera</button>
         </div>
       </div>`;
@@ -180,21 +279,41 @@ export function createPanels(root, { onAction, onCommand }) {
 
   function odcBody(node, ctx) {
     const cap = odcCapacity(node);
-    const feeder = node.feeder ? `${MODE_LABEL[node.feeder.mode]} ${node.feeder.meters} m` : 'belum ada';
+    const carried = coresCarried(ctx.game, node.id);
+    const cores = node.feeder?.cores ?? FEEDER_CORES;
+    const fromDc = node.feeder ? feederLength(ctx.game, node.id) : 0;
+    const feeder = node.feeder
+      ? `${MODE_LABEL[node.feeder.mode]} ${node.feeder.meters} m${node.feeder.trunk ? ` + trunk ${node.feeder.trunk} m` : ''}`
+      : 'belum ada';
     const odps = ctx.topology.odps.filter((o) => o.odcId === node.id);
+    const branches = ctx.topology.odcs.filter((o) => o.feeder?.from === node.id);
+    const cut = ctx.game.tickets.find((t) => t.state === 'open' && t.type === 'feeder' && t.payload.odcId === node.id);
+    const dead = node.fed && !isLive(ctx.game, node);
+    const ownCores = node.feeder?.cores ?? 0;
     return `
       <div class="panel-body">
         <p class="panel-lede">Optical Distribution Cabinet. Satu core feeder masuk ke splitter 1:${ODC_SPLIT}; tiap output jadi satu core distribusi ke tiang ODP.</p>
+        ${
+          dead
+            ? `<p class="panel-note" data-tone="bad">Feeder dari ${esc(node.feeder?.from ?? 'POP')} putus: ${odps.length + branches.reduce((n, b) => n + ctx.topology.odps.filter((o) => o.odcId === b.id).length, 0)} ODP padam. ${cut ? `Kirim teknisi lewat ${cut.id}.` : ''}</p>`
+            : branches.length
+              ? `<p class="panel-note">ODC ini juga menyalurkan feeder ke ${branches.map((b) => b.id).join(', ')}. Cabang ikut padam bila feeder di sini putus.</p>`
+              : ''
+        }
         <div class="readout">
-          ${cell('Feeder dari DC', feeder, '', true)}
-          ${cell('Core feeder', `${cap.feederUsed}/${cap.feederCores}`)}
+          ${cell('Feeder dari', node.feeder ? `${node.feeder.from}${node.feeder.tap ? ' · sadap' : ''}` : '—')}
+          ${cell('Feeder ke sini', feeder, '', true)}
+          ${cell('Panjang dari DC', node.feeder ? `${fromDc} m` : '—')}
+          ${cell('Core terpakai', `${carried}/${cores}`, '', carried > cores)}
+          ${cell('Core kabel ini', ownCores ? `${cap.feederUsed}/${ownCores}` : '—')}
+          ${cell('Cabang ODC', branches.length ? branches.map((b) => b.id).join(', ') : '—', '', true)}
           ${cell('Modul splitter', `${cap.modules}/${cap.maxModules}`)}
           ${cell('Output terpakai', `${cap.outputsUsed}/${cap.outputs}`)}
-          ${cell('Tiang ODP', odps.length ? odps.map((o) => o.id).join(', ') : '—')}
+          ${cell('Tiang ODP', odps.length ? odps.map((o) => o.id).join(', ') : '—', '', true)}
         </div>
         ${cableSection(ctx.game, node)}
         <div class="btn-row">
-          ${node.fed ? '<button class="btn btn-primary" data-action="tool:odp" type="button">Pasang tiang ODP</button>' : ''}
+          ${node.fed ? '<button class="btn btn-primary" data-action="shop:pick:odp" type="button">Pasang tiang ODP</button>' : ''}
           <button class="btn" data-action="focus" type="button">Fokus kamera</button>
           <button class="btn btn-danger" data-action="demolish" type="button">Bongkar</button>
         </div>
@@ -206,16 +325,45 @@ export function createPanels(root, { onAction, onCommand }) {
     const installed = node.houses.filter((h) => h.installed).length;
     const fiber = fiberToOdp(ctx.game, node);
     const budget = node.fed ? linkBudget({ ...fiber, drop: 0 }) : null;
-    const active = ctx.game.tickets.find((t) => t.state === 'open' && t.payload.odpId === node.id);
+    const parent = ctx.game.topology.nodes.get(node.odcId);
+    const signal = node.fed
+      ? signalBreakdown({
+          feederKm: fiber.feeder / 1000,
+          distKm: fiber.dist / 1000,
+          dropKm: 0,
+          taps: tapsOnPath(ctx.game, node.odcId),
+          mode: pathMode(ctx.game, node.odcId),
+          weather: ctx.game.weather?.kind ?? 'cerah',
+        })
+      : null;
+    const active =
+      ctx.game.tickets.find((t) => t.state === 'open' && t.payload.odpId === node.id) ??
+      ctx.game.tickets.find(
+        (t) => t.state === 'open' && t.type === 'feeder' && (t.payload.odpIds ?? []).includes(node.id),
+      ) ??
+      null;
+    const dead = node.fed && !isLive(ctx.game, node);
+    const cut = ctx.game.tickets.find(
+      (t) => t.state === 'open' && t.type === 'feeder' && (t.payload.odpIds ?? []).includes(node.id),
+    );
     return `
       <div class="panel-body">
         <p class="panel-lede">Tiang ODP dengan splitter 1:${ODP_SPLIT}. Drop 1 core ke rumah dalam radius ${ODP_RADIUS} m.</p>
+        ${
+          dead
+            ? `<p class="panel-note" data-tone="bad">Seluruh ODP di bawah ${esc(cut?.payload.odcId ?? node.odcId)} padam: feeder putus. ${cut ? `Buka ${cut.id} dan kirim teknisi ke ${esc(cut.payload.odcId)}.` : 'Periksa feeder ODC.'}</p>`
+            : signal && signal.tier !== 'sehat'
+              ? `<p class="panel-note" data-tone="warn">Redaman ${decibel(signal.design)} (${TIER_LABEL[signal.tier]}). Pelanggan bisa mengeluh lambat; tagihan harian otomatis dipotong ${Math.round((SERVICE_REBATE[signal.tier] ?? 0) * 100)}%.</p>`
+              : ''
+        }
         <div class="readout">
           ${cell('Port terpakai', `${node.used}/${node.ports}`, 'ports')}
           ${cell('Rumah tersambung', installed)}
           ${cell('Calon dalam jangkauan', free)}
           ${cell('Core distribusi', node.distCore ? `#${node.distCore} dari ${node.odcId}` : '—')}
           ${cell('Redaman sampai ODP', budget ? decibel(budget.ont) : 'belum tersambung', '', true)}
+          ${cell('Kualitas sinyal', dead ? 'Mati (feeder putus)' : signal ? `${TIER_LABEL[signal.tier]} (${decibel(signal.effective)})` : 'belum tersambung', '', dead || signal?.tier !== 'sehat')}
+          ${cell('Sumber feeder', parent?.feeder ? `ODC ${parent.id} · ${MODE_LABEL[parent.feeder.mode]}` : '—')}
         </div>
         ${cableSection(ctx.game, node)}
         <div class="btn-row">
@@ -229,12 +377,18 @@ export function createPanels(root, { onAction, onCommand }) {
   function buildingBody(node, ctx) {
     const p = buildProgress(ctx.game, node);
     const isOdp = node.kind === 'odp';
+    const isTower = node.kind === 'tower';
+    const lede = isTower
+      ? 'Kru Lapangan mengecor pondasi kaki menara, menyambung rangka baja, lalu memasang isolator dan kabel SUTET.'
+      : isOdp
+        ? 'Kru menggali pondasi, menegakkan tiang, lalu memasang kotak ODP dan splitter 1:' + ODP_SPLIT + '.'
+        : 'Kru mengecor alas, memasang kabinet, lalu modul splitter 1:' + ODC_SPLIT + '.';
     return `
       <div class="panel-body">
-        <p class="panel-lede"><strong>Sedang dibangun.</strong> ${isOdp ? 'Kru menggali pondasi, menegakkan tiang, lalu memasang kotak ODP dan splitter 1:' + ODP_SPLIT + '.' : 'Kru mengecor alas, memasang kabinet, lalu modul splitter 1:' + ODC_SPLIT + '.'} Kabel baru bisa ditarik setelah selesai.</p>
+        <p class="panel-lede"><strong>Sedang dibangun.</strong> ${lede} Kabel baru bisa ditarik setelah selesai.</p>
         <div class="backbone">
           <div class="backbone-head">
-            <span class="backbone-kicker">${isOdp ? 'Tiang ODP' : 'Kabinet ODC'} dibangun</span>
+            <span class="backbone-kicker">${isTower ? 'Menara SUTET' : isOdp ? 'Tiang ODP' : 'Kabinet ODC'} dibangun</span>
             <strong data-live="build-eta">${durasi(p?.remaining ?? 0)}</strong>
           </div>
           <div class="progress"><div class="progress-track"><i data-live="build-bar" style="width:${Math.round((p?.ratio ?? 0) * 100)}%"></i></div></div>
@@ -259,7 +413,27 @@ export function createPanels(root, { onAction, onCommand }) {
     if (node.status === 'building') return buildingBody(node, ctx);
     if (node.kind === 'pop') return popBody(node, ctx);
     if (node.kind === 'odc') return odcBody(node, ctx);
+    if (node.kind === 'tower') return towerBody(node, ctx);
     return odpBody(node, ctx);
+  }
+
+  function towerBody(node, ctx) {
+    const powered = poweredOdcs(ctx.game).length;
+    const genset = ctx.game.topology.odcs.filter((o) => o.status === 'live').length - powered;
+    return `
+      <div class="panel-body">
+        <p class="panel-lede">Menara SUTET memberi listrik ke ODC dalam radius ${TOWER_RADIUS} m. Kabel udara dalam ${TOWER_SPAN_RADIUS} m dari menara tidak perlu tiang penyangga.</p>
+        <div class="readout">
+          ${cell('ODC memakai listrik jaringan', `${powered}`, 'powered')}
+          ${cell('ODC di luar radius (genset)', `${Math.max(0, genset)} · ${rupiah(GENSET_COST_PER_DAY)}/hari`, genset > 0 ? 'warn' : '')}
+          ${cell('Radius tenaga', `${TOWER_RADIUS} m`)}
+          ${cell('Bentang tanpa tiang', `${TOWER_SPAN_RADIUS} m`)}
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" data-action="focus" type="button">Fokus kamera</button>
+          <button class="btn btn-ghost" data-action="demolish" type="button">Bongkar menara</button>
+        </div>
+      </div>`;
   }
 
   function rtnetBody(ticket, ctx) {
@@ -286,8 +460,8 @@ export function createPanels(root, { onAction, onCommand }) {
         </div>
         <div class="btn-row">
           <button class="btn${stageOf(ticket) === 'install' ? ' btn-primary' : ''}" data-action="focus" type="button">Fokus area</button>
-          <button class="btn" data-action="tool:odp" type="button">Tiang ODP</button>
-          <button class="btn" data-action="tool:cable" type="button">Kabel drop</button>
+          <button class="btn" data-action="shop:pick:odp" type="button">Tiang ODP</button>
+          <button class="btn" data-action="shop:pick:drop" type="button">Kabel drop</button>
         </div>
       </div>`;
   }
@@ -354,10 +528,20 @@ export function createPanels(root, { onAction, onCommand }) {
   }
 
   function nocBody(ticket, ctx) {
-    const odp = ticket.payload.odpId;
+    const feeder = ticket.type === 'feeder';
+    const odp = feeder ? ticket.payload.odcId : ticket.payload.odpId;
+    const sig = feeder ? null : (ctx.game && odpSignal(ctx.game, ctx.game.topology.nodes.get(odp))) || null;
+    const tierLabel = sig ? { sehat: 'Sehat', tipis: 'Tipis', kritis: 'Kritis', mati: 'Mati' }[sig.tier] : null;
+    const warning =
+      !feeder && sig && (sig.tier === 'kritis' || sig.tier === 'tipis')
+        ? `<p class="panel-note" data-tone="warn">Redaman ${sig.design.toFixed(1)} dBm (${tierLabel}). Perbaikan di ODP tidak menaikkan sinyal; tambah tap atau pendekkan distribusi.</p>`
+        : feeder
+          ? `<p class="panel-note" data-tone="bad">Satu feeder putus memadamkan ${ticket.payload.odpIds.length} ODP (${ticket.payload.houseCount} pelanggan). Alarm turunan tidak perlu tiket sendiri.</p>`
+          : '';
     return `
       <div class="panel-body">
         <p class="panel-lede">${ticket.summary} Diagnosa dulu lewat terminal, lalu kirim teknisi.</p>
+        ${warning}
         ${delegateBlock(ticket, ctx)}
         <ol class="steps">
           <li data-step="alarms">Jalankan <strong>alarms</strong> untuk daftar gangguan</li>
@@ -365,7 +549,8 @@ export function createPanels(root, { onAction, onCommand }) {
           <li data-step="dispatch">Kirim teknisi dengan <strong>dispatch ${odp}</strong></li>
         </ol>
         <div class="readout">
-          ${cell('Gejala', ticket.payload.symptom === 'los' ? 'LOS' : 'Latensi', 'symptom')}
+          ${cell('Gejala', feeder ? 'Feeder putus' : ticket.payload.symptom === 'los' ? 'LOS' : 'Latensi', 'symptom')}
+          ${feeder ? cell('ODP padam', String(ticket.payload.odpIds.length), 'odps') : sig ? cell('Rx', `${sig.design.toFixed(1)} dBm`, 'rx') : ''}
           ${cell('Teknisi', 'Standby', 'van')}
         </div>
         <div class="panel-terminal-slot"></div>
@@ -420,6 +605,38 @@ export function createPanels(root, { onAction, onCommand }) {
       </div>`;
   }
 
+  function shopBody(ctx, tab = 'jaringan') {
+    const tabs = shopCatalog(ctx.game);
+    const active = tabs.find((t) => t.id === tab) ?? tabs[0];
+    return `
+      <div class="panel-body">
+        <p class="panel-lede">Pilih barang, lalu klik peta untuk memasangnya. Harga dibayar saat pemasangan, bukan saat memilih.</p>
+        <div class="shop-tabs" role="tablist" aria-label="Kategori shop">
+          ${tabs
+            .map(
+              (t) => `
+            <button class="shop-tab" type="button" role="tab" data-action="shop:tab:${t.id}" aria-selected="${t.id === active.id}">${t.label}</button>`,
+            )
+            .join('')}
+        </div>
+        <p class="shop-hint">${active.hint}</p>
+        <div class="shop-list">
+          ${active.items
+            .map(
+              (item) => `
+            <button class="shop-card" type="button" data-action="shop:pick:${item.id}" ${item.unlocked ? '' : 'aria-disabled="true"'}>
+              <span class="shop-head"><b>${item.name}</b><span class="shop-price">${item.priceLabel}</span></span>
+              <span class="shop-specs">${item.specs}</span>
+              ${item.priceNote ? `<span class="shop-note">${item.priceNote}</span>` : ''}
+              ${item.unlocked ? '' : `<span class="shop-lock">${item.lockReason}</span>`}
+            </button>`,
+            )
+            .join('')}
+        </div>
+        <p class="shop-foot">Tekan <b>1–9</b> untuk memilih barang di tab ini · <b>Esc</b> membatalkan alat yang sedang dipilih.</p>
+      </div>`;
+  }
+
   function terminalBody() {
     return `
       <div class="panel-body">
@@ -436,7 +653,7 @@ export function createPanels(root, { onAction, onCommand }) {
       const body =
         ticket.type === 'rtnet'
           ? rtnetBody(ticket, ctx)
-          : ticket.type === 'noc'
+          : ticket.type === 'noc' || ticket.type === 'feeder'
             ? nocBody(ticket, ctx)
             : ticket.type === 'config'
               ? configBody(ticket, ctx)
@@ -444,6 +661,8 @@ export function createPanels(root, { onAction, onCommand }) {
       html = ticketHeader(ticket) + body;
     } else if (next.kind === 'terminal') {
       html = header('Terminal NOC', 'Perintah jaringan', 'var(--noc)') + terminalBody();
+    } else if (next.kind === 'shop') {
+      html = header('Shop', 'Alat & material', 'var(--accent)') + shopBody(ctx, next.tab);
     } else if (next.kind === 'node') {
       const node = next.node;
       const kicker =

@@ -1,8 +1,11 @@
+import { SERVICE_REBATE } from './signal.js';
+
 // Warga: identitas tokoh, alur tiket pasang (permintaan → survei → paket → jadwal),
 // dan tagihan harian. Tanpa DOM. Identitas diturunkan dari id rumah/tiket lewat
 // hash, jadi tidak menarik angka dari game.rng (urutan tiket tetap sama).
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
 
 /** FNV-1a 32-bit. */
 export function hashString(text) {
@@ -329,7 +332,7 @@ export const ARREARS = {
  * Tunggakan hari sebelumnya yang belum diputuskan otomatis dianggap "pengingat".
  * Mengubah kas lewat nilai kembali; pemanggil (endDay) yang menambahkannya.
  */
-export function billDay(game) {
+export function billDay(game, service = null) {
   game.billing ??= createBilling();
   let carried = 0;
   if (game.billing.pending) carried = Math.round(game.billing.pending.amount * ARREARS.ingatkan.collect);
@@ -337,16 +340,25 @@ export function billDay(game) {
 
   let total = 0;
   let lateAmount = 0;
+  let compensation = 0;
+  let compensated = 0;
   const late = [];
   const byPlan = { hemat: 0, keluarga: 0, ngebut: 0 };
   for (const house of game.topology.houses) {
     if (!house.installed) continue;
     const plan = planOf(game, house.id);
     byPlan[plan.key] += 1;
-    total += plan.daily;
+    // Kualitas layanan memotong tagihan: redaman kritis dapat keringanan, putus tidak ditagih.
+    const rebate = SERVICE_REBATE[service?.get?.(house.id) ?? 'sehat'] ?? 0;
+    const billed = Math.round(plan.daily * (1 - rebate));
+    if (rebate > 0) {
+      compensation += plan.daily - billed;
+      compensated += 1;
+    }
+    total += billed;
     if (unit(`${house.id}:bill:${game.day}`) < plan.late) {
       late.push(house.id);
-      lateAmount += plan.daily;
+      lateAmount += billed;
     }
   }
   if (late.length) {
@@ -354,7 +366,7 @@ export function billDay(game) {
     const contactId = late.reduce((a, b) => (planOf(game, b).daily > planOf(game, a).daily ? b : a));
     game.billing.pending = { day: game.day, houseIds: late, amount: lateAmount, contactId };
   }
-  return { day: game.day, total, paid: total - lateAmount, carried, late, lateAmount, byPlan };
+  return { day: game.day, total, paid: total - lateAmount, carried, late, lateAmount, byPlan, compensation, compensated };
 }
 
 /** Pemain memutuskan nasib tunggakan. */

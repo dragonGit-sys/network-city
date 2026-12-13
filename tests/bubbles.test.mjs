@@ -14,7 +14,7 @@ import {
   spawnTicket,
   finishBuilds,
 } from '../src/state/game.js';
-import { bubbleKinds, BUBBLE, URGENT_SECONDS } from '../src/state/bubbles.js';
+import { bubbleKinds, BUBBLE, URGENT_SECONDS, complaintLevel } from '../src/state/bubbles.js';
 
 const data = JSON.parse(fs.readFileSync(new URL('../public/data/city.json', import.meta.url)));
 const city = buildCity(data);
@@ -195,4 +195,36 @@ test('tiket latihan tutorial juga menampilkan balon', () => {
   const ticket = spawnTicket(game, { type: 'rtnet', practice: true, deadline: 420 });
   const list = bubbleKinds(game);
   assert.equal(list.filter((b) => b.houseId).length, ticket.payload.houseIds.length);
+});
+
+test('keluhan pelanggan naik lebih cepat saat sinyal kritis atau mati', () => {
+  const game = freshGame();
+  const t = game.topology;
+  const odc = placeNode(game, 'odc', t.pop.x + 160, t.pop.z).node;
+  confirmNode(game, odc.id);
+  finishBuilds(game);
+  startCable(game, odc.id, 'udara');
+  for (let i = 0; i < 600 * 20 && (game.works.length || game.builds.length); i += 1) stepGame(game, 0.05);
+  const ticket = spawnTicket(game, { type: 'rtnet' });
+  const house = game.housesById.get(ticket.payload.houseIds[0]);
+  const odp = placeNode(game, 'odp', house.x, house.z).node;
+  confirmNode(game, odp.id);
+  finishBuilds(game);
+  startCable(game, odp.id, 'galian');
+  for (let i = 0; i < 600 * 20 && (game.works.length || game.builds.length); i += 1) stepGame(game, 0.05);
+  assert.ok(installHouse(game, house.id).ok);
+
+  const base = {
+    id: 'T-X',
+    type: 'noc',
+    state: 'open',
+    createdAt: 0,
+    deadline: 100,
+    payload: { odpId: odp.id, symptom: 'latency' },
+  };
+  const healthy = { ...base, payload: { ...base.payload, tier: 'sehat' } };
+  const dead = { ...base, payload: { ...base.payload, tier: 'mati' } };
+  const at = { ...game, elapsed: 10 };
+  assert.equal(complaintLevel(at, { ...healthy, deadline: 50 }), 0, 'sinyal sehat belum mengeluh di awal tenggat');
+  assert.ok(complaintLevel(at, { ...dead, deadline: 50 }) > 0, 'link mati sudah mengeluh lebih cepat');
 });
