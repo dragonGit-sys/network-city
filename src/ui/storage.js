@@ -58,6 +58,27 @@ export function setTutorialDone(done = true) {
   }
 }
 
+// ---------------------------------------------------------------- POV teknisi
+
+const POV_VIEW_KEY = 'jaringan-warga:pov-view';
+
+/** Sudut pandang POV terakhir: "third" (default) atau "first". */
+export function readPovView() {
+  try {
+    return store()?.getItem(POV_VIEW_KEY) === 'first' ? 'first' : 'third';
+  } catch {
+    return 'third';
+  }
+}
+
+export function writePovView(view) {
+  try {
+    store()?.setItem(POV_VIEW_KEY, view === 'first' ? 'first' : 'third');
+  } catch {
+    /* abaikan */
+  }
+}
+
 // ---------------------------------------------------------------- kampanye
 
 const PROGRESS_KEY = 'jaringan-warga:campaign:v1';

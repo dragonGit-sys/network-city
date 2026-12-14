@@ -53,7 +53,24 @@ export class TechnicianVan {
     this.total = 0;
     this.state = 'idle';
     this.onArrive = null;
+    /** Tahan van tetap terlihat setelah tiba (dipakai saat pemain ikut POV). */
+    this.hold = false;
+    /** Sedang pulang ke data center: bukan perjalanan tiket, tidak bisa dinaiki. */
+    this.returning = false;
     scene.add(this.group);
+  }
+
+  /** Posisi dan arah hadap van untuk kamera POV. */
+  get x() {
+    return this.group.position.x;
+  }
+
+  get z() {
+    return this.group.position.z;
+  }
+
+  get heading() {
+    return this.group.rotation.y;
   }
 
   send(points, { speed = 26, onArrive } = {}) {
@@ -63,12 +80,54 @@ export class TechnicianVan {
     this.speed = speed;
     this.state = 'driving';
     this.onArrive = onArrive;
+    this.hold = false;
+    this.returning = false;
     this.total = 0;
     for (let i = 1; i < this.path.length; i += 1) this.total += this.path[i].distanceTo(this.path[i - 1]);
     this.travelled = 0;
     this.group.visible = true;
     this.group.position.copy(this.path[0]);
+    const first = this.path[1].clone().sub(this.path[0]);
+    if (first.lengthSq() > 0) this.group.rotation.y = Math.atan2(-first.z, first.x);
     return true;
+  }
+
+  /** Pemain ikut van: jangan sembunyikan van saat tiba. */
+  holdAtArrival() {
+    this.hold = true;
+  }
+
+  /**
+   * Pulang ke data center setelah perbaikan. Memakai jalur yang sama dengan
+   * perjalanan berangkat, tetapi `returning` mencegah pemain menaikinya atau
+   * dispatch lain menganggap van sedang bertugas.
+   */
+  sendHome(points, { speed = 26, onArrive } = {}) {
+    if (!this.send(points, { speed, onArrive })) {
+      this.release();
+      return false;
+    }
+    this.returning = true;
+    return true;
+  }
+
+  /** Lewati sisa perjalanan dan langsung picu tiba. */
+  skipToEnd() {
+    if (this.state !== 'driving' || !this.path.length) return false;
+    this.group.position.copy(this.path[this.path.length - 1]);
+    this.index = this.path.length - 1;
+    this.travelled = this.total;
+    this.update(0);
+    return true;
+  }
+
+  /** Selesai di lokasi: sembunyikan van dan kembali idle. */
+  release() {
+    this.hold = false;
+    this.returning = false;
+    this.onArrive = null;
+    this.state = 'idle';
+    this.group.visible = false;
   }
 
   get eta() {
@@ -89,7 +148,7 @@ export class TechnicianVan {
       const next = this.path[this.index + 1];
       const distance = current.distanceTo(next);
       if (distance <= remaining) {
-        const heading = Math.atan2(next.x - current.x, next.z - current.z);
+        const heading = Math.atan2(-(next.z - current.z), next.x - current.x);
         current.copy(next);
         this.index += 1;
         this.travelled += distance;
@@ -99,7 +158,7 @@ export class TechnicianVan {
         const dir = next.clone().sub(current).normalize();
         current.addScaledVector(dir, remaining);
         this.travelled += remaining;
-        this.group.rotation.y = Math.atan2(dir.x, dir.z);
+        this.group.rotation.y = Math.atan2(-dir.z, dir.x);
         remaining = 0;
       }
     }
@@ -112,8 +171,9 @@ export class TechnicianVan {
       const cb = this.onArrive;
       this.onArrive = null;
       cb?.();
+      if (this.hold) return;
       window.setTimeout(() => {
-        if (this.state === 'arrived') {
+        if (this.state === 'arrived' && !this.hold) {
           this.state = 'idle';
           this.group.visible = false;
         }

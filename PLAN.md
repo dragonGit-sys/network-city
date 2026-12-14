@@ -561,3 +561,92 @@ Tugas:
 
 Risiko: Tugas 3 menyentuh tutorial dan banyak teks panduan (paling mungkin menimbulkan regresi; uji tutorial penuh). Angka (harga menara, radius, biaya genset, level buka) adalah tebakan awal dan baru bisa disetel lewat bermain.
 Di luar: efek LAN Cat5e/Cat6, hardware/software yang bisa dibeli, skenario NOC/SOC baru dari perangkat tersebut.
+
+## Phase 15 (rencana): POV Teknisi, ikut van, dan POP 3D
+
+Status: **rencana, belum dikerjakan.** Rincian lengkap di [docs/PRAKTIK.md](docs/PRAKTIK.md).
+
+Arahan pengguna yang mengikat rencana ini:
+1. Pilih **POV atas** (sekarang) atau **POV teknisi NOC**.
+2. Saat ada perbaikan, **ikut POV naik mobil otomatis** ke lokasi.
+3. Di lokasi, pakai **opsi perbaikan seperti saat ini**.
+4. Lab GitHub **masuk ke dalam POP server** sebagai ruangan 3D yang bisa dimasuki.
+5. Saat bukan POV atas, tampilannya **seperti repo GitHub** (orang ke-1/ke-3, jalan,
+   lihat sekitar, berinteraksi).
+
+Jika ada bagian rencana yang bertentangan dengan lima poin itu, lima poin itu yang
+menang. Keputusan yang belum dijawab memakai default di `docs/PRAKTIK.md` §12.
+
+Tujuan: kamera tidak lagi hanya dari atas. Pemain bisa memilih **POV atas** (sekarang)
+atau **POV teknisi NOC** seperti di [fo-website](https://github.com/alfiiinur/fo-website):
+jalan kaki di kota, ikut van otomatis ke lokasi tiket, memakai opsi perbaikan yang
+sudah ada, lalu masuk ke dalam POP untuk menemui ruang server dan lab splice 3D.
+Kamera atas tetap default; POV adalah pilihan.
+
+Keputusan:
+- **Kota yang sama, bukan diorama baru.** POV jalan/van memakai `viewport.scene` dan
+  `perspCamera`, `CameraRig` dimatikan sementara, post-processing/langit/kabut tetap.
+  Tabrakan memakai `topology.site.inBuilding` dan `site.obstacles` yang sudah ada.
+- **Interior POP memakai renderer yang sama**, tetapi `THREE.Scene` + kamera sendiri
+  (tanpa konteks WebGL kedua, tanpa post). Dimuat lazy saat pertama masuk; dispose
+  saat halaman ditutup. Simulasi kota dijeda selama di dalam.
+- **Van yang sudah ada dipakai ulang.** Tambah state `parked` dan `onArrive` yang
+  bisa menunda `resolveNoc`; kamera chase/kabin mengikuti path A* yang sudah jalan.
+  "Lewati" tidak mengubah waktu game.
+- **Perbaikan tetap opsi sekarang.** E di node membuka panel tiket/node yang ada,
+  lalu tombol **Perbaiki sekarang** menjalankan animasi 4 dtk dan memanggil
+  `resolveNoc` dengan hadiah/SLA/reputasi identik. 8 tahap splicing adalah latihan
+  di lab dalam POP, bukan di lapangan (sama seperti repo asal).
+- **Lab masuk POP.** Port `technician.ts`, `splice-lab/world.ts`, dan `serverRoom.ts`
+  ke `src/interior/`; monitor membaca `dcSnapshot`; PC NOC membuka dashboard, PC lab
+  membuka lab CHR yang sudah ada. State machine 8 tahap ditulis ulang murni di
+  `src/state/lab-session.js` (bisa dites tanpa DOM/Three).
+- **Tanpa naik `SAVE_VERSION`.** Preferensi POV di `localStorage`; statistik latihan
+  di `game.stats`; `payload.onSite` opsional. Tidak ada `game.rng` baru.
+- **Nama:** di UI "POV Teknisi" dan "Lab Splice" (beda dari "Lab Konfigurasi" CHR);
+  kode `src/pov/`, `src/interior/`, `src/state/fiberlab.js`, `src/state/lab-session.js`.
+
+Fase:
+- [x] Fase 1: spike visual ketinggian mata; kontroler POV (orang ke-3/ke-1, tabrakan,
+  sentuh), avatar teknisi, HUD, tombol V, `?pov=off`, preferensi tersimpan.
+  *Selesai 14 Des 2026; 383 tes lulus, build hijau. FPS belum diukur formal.*
+- [x] Fase 2: ikut van (chase/kabin, ETA, lewati), tiba dan turun, panel perbaikan
+  sekarang + tombol Perbaiki 4 dtk, auto-selesai bila ditinggal, van parkir/kembali.
+  *Selesai 14 Des 2026; 396 tes lulus, build hijau, skenario browser
+  `.shots/scenario-van.mjs` 23/23 di 1280 dan 390 px. Perbaikan di jalan: bug
+  `rideTicketId` (POV tidak bisa ditutup), HUD POV tidak bisa diklik
+  (`pointer-events`), fokus terminal menelan V/Esc/E, van ganda membatalkan tiket
+  pertama. Tambahan: kartu hitung mundur 10 dtk, van pulang ke POP, tombol/tombol X
+  Lewati, ETA, demo `?pov=van`. Belum: `vanRide.js` terpisah (logika ride tetap di
+  `pov/index.js`), pengukuran FPS formal.*
+- [x] Fase 3: interior POP: ruang server (monitor dinding berisi alarm nyata dari
+  `dcSnapshot`, PC NOC membuka dashboard, PC lab membuka terminal CHR) + lab splice 8
+  tahap + papan 3 kasus latihan (diagnosa OPM, splice, verifikasi); pintu masuk/keluar;
+  simulasi beku di dalam; latihan tanpa uang; statistik `labSessions/labBestSeconds/
+  labPerfect` di `game.stats` (tanpa naik `SAVE_VERSION`); dimuat lazy
+  (`dist/assets/interior-*.js`). Demo `?pov=interior`. Skenario browser
+  `.shots/scenario-interior.mjs` lulus di 1280 dan 390 px.
+  *Catatan jujur: dunia lab ditulis ringkas di `src/interior/world.js`, bukan port
+  utuh `world.ts` repo asal (alfiiinur/fo-website, milik pemilik proyek). Skor kualitas
+  (sempurna/baik/cukup, redaman `min(0.15, 0.02+0.015*salah)`) rancangan sendiri, bukan
+  dari repo. Belum diukur: FPS, reduced motion di browser, `webglcontextlost` saat di
+  dalam POP.*
+- [ ] Fase 4 (opsional): poster kabel/topologi diegetik, dialog penasihat, materi
+  tutorial, close-up splice lapangan dan efek dB (hanya bila Fase 1–3 stabil).
+
+Acceptance MVP (Fase 1–3): V menurunkan kamera ke teknisi di kota tanpa menembus
+gedung; dispatch menawarkan ikut van sampai lokasi; perbaikan memakai panel sekarang
+dan hasilnya sama dengan jalur otomatis, tanpa tiket menggantung; POP bisa dimasuki
+dan lab 8 tahap bisa diselesaikan; simulasi berhenti di interior dan berjalan selama
+van; simpanan lama tetap bisa dimuat; urutan acak tiket tidak berubah; tutorial penuh
+tetap selesai; `npm test` dan `npm run build` lulus; 390/1280, kualitas rendah,
+reduced motion, dan mode tanpa keyboard diperiksa.
+
+Risiko: kualitas kota pada ketinggian mata (mitigasi: spike di awal, fallback site
+diorama, art pass kecil); kamera menembus gedung (mitigasi: boom memendek + sub-langkah
+tabrakan); FPS (batas jelajah 140 m, kualitas rendah, interior tanpa post); port lab
+besar (mitigasi: mekanis dulu, server room menyusul); konflik keyboard (POV mengambil
+alih, `?pov=off`); lisensi repo asal (tambah LICENSE + kredit).
+
+Di luar (sekarang): distrik/NPC, mengendarai van manual, tabrakan lalu lintas,
+menyimpan sesi POV, Next.js/React/Tailwind, dan terminal duplikat.

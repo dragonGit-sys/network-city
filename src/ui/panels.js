@@ -271,6 +271,7 @@ export function createPanels(root, { onAction, onCommand }) {
         </div>
         <div class="btn-row">
           <button class="btn btn-primary" data-action="dc-open" type="button">Masuk data center</button>
+          ${ctx.povEnabled ? '<button class="btn" data-action="pop-enter" type="button">Jelajahi POP</button>' : ''}
           <button class="btn" data-action="shop:pick:odc" type="button">Buka Shop</button>
           <button class="btn" data-action="focus" type="button">Fokus kamera</button>
         </div>
@@ -532,12 +533,43 @@ export function createPanels(root, { onAction, onCommand }) {
     const odp = feeder ? ticket.payload.odcId : ticket.payload.odpId;
     const sig = feeder ? null : (ctx.game && odpSignal(ctx.game, ctx.game.topology.nodes.get(odp))) || null;
     const tierLabel = sig ? { sehat: 'Sehat', tipis: 'Tipis', kritis: 'Kritis', mati: 'Mati' }[sig.tier] : null;
+    const dispatched = Boolean(ticket.payload.dispatched);
+    const onSite = Boolean(ticket.payload.onSite);
+    const repairLeft = Math.max(0, Number(ctx.repairLeft) || 0);
     const warning =
       !feeder && sig && (sig.tier === 'kritis' || sig.tier === 'tipis')
         ? `<p class="panel-note" data-tone="warn">Redaman ${sig.design.toFixed(1)} dBm (${tierLabel}). Perbaikan di ODP tidak menaikkan sinyal; tambah tap atau pendekkan distribusi.</p>`
         : feeder
           ? `<p class="panel-note" data-tone="bad">Satu feeder putus memadamkan ${ticket.payload.odpIds.length} ODP (${ticket.payload.houseCount} pelanggan). Alarm turunan tidak perlu tiket sendiri.</p>`
           : '';
+    const action = onSite
+      ? `<div class="btn-row">
+          <button class="btn btn-primary btn-block" data-action="repair-noc" data-live="repair-label" type="button" ${repairLeft > 0 ? 'disabled' : ''}>${repairLeft > 0 ? `Memperbaiki… ${Math.ceil(repairLeft)} dtk` : 'Perbaiki sekarang'}</button>
+        </div>
+        <p class="panel-note">Teknisi sudah di lokasi. Perbaikan memakan 4 detik dan memberi hasil yang sama dengan jalur otomatis.</p>`
+      : dispatched
+        ? `<div class="btn-row">
+            <button class="btn btn-primary btn-block" data-action="join-van" type="button" ${ctx.povEnabled ? '' : 'disabled'}>Ikut van ke ${odp}</button>
+          </div>
+          <p class="panel-note">${ctx.povEnabled ? 'Naik van untuk menemani teknisi. Tanpa ikut, tiket selesai otomatis saat van tiba.' : 'POV Teknisi dimatikan lewat tautan ini, jadi van berjalan otomatis.'}</p>`
+        : `<div class="btn-row">
+            <button class="btn btn-primary btn-block" data-action="dispatch" type="button">Kirim teknisi ke ${odp}</button>
+          </div>`;
+    // Teknisi sudah di lokasi: diagnosa dan pengiriman sudah lewat. Panel diringkas supaya
+    // adegan perbaikan tetap terlihat (terutama di layar sempit) dan tombol Perbaiki
+    // tidak terdorong ke dasar panel.
+    if (onSite) {
+      return `
+      <div class="panel-body">
+        <p class="panel-lede">${ticket.summary}</p>
+        ${warning}
+        <div class="readout">
+          ${cell('Gejala', feeder ? 'Feeder putus' : ticket.payload.symptom === 'los' ? 'LOS' : 'Latensi', 'symptom')}
+          ${cell('Teknisi', ctx.vanState?.text ?? 'Tiba di lokasi', 'van')}
+        </div>
+        ${action}
+      </div>`;
+    }
     return `
       <div class="panel-body">
         <p class="panel-lede">${ticket.summary} Diagnosa dulu lewat terminal, lalu kirim teknisi.</p>
@@ -551,12 +583,10 @@ export function createPanels(root, { onAction, onCommand }) {
         <div class="readout">
           ${cell('Gejala', feeder ? 'Feeder putus' : ticket.payload.symptom === 'los' ? 'LOS' : 'Latensi', 'symptom')}
           ${feeder ? cell('ODP padam', String(ticket.payload.odpIds.length), 'odps') : sig ? cell('Rx', `${sig.design.toFixed(1)} dBm`, 'rx') : ''}
-          ${cell('Teknisi', 'Standby', 'van')}
+          ${cell('Teknisi', ctx.vanState?.text ?? 'Standby', 'van')}
         </div>
         <div class="panel-terminal-slot"></div>
-        <div class="btn-row">
-          <button class="btn btn-primary btn-block" data-action="dispatch" type="button">Kirim teknisi ke ${odp}</button>
-        </div>
+        ${action}
       </div>`;
   }
 
@@ -682,7 +712,9 @@ export function createPanels(root, { onAction, onCommand }) {
     const slot = root.querySelector('.panel-terminal-slot');
     if (slot) {
       slot.appendChild(terminal.el);
-      terminal.focus();
+      // Saat POV aktif, fokus di kolom terminal membuat V/Esc/E dianggap ketikan dan pemain
+      // terjebak di POV. Terminal tetap bisa diklik untuk mengetik.
+      if (!ctx.povActive) terminal.focus();
     }
     refresh(ctx);
   }
@@ -776,6 +808,12 @@ export function createPanels(root, { onAction, onCommand }) {
       step('alarms', ctx.diagnosed);
       step('ping', ctx.diagnosed);
       step('dispatch', view.ticket.payload.dispatched);
+      const repairButton = root.querySelector('[data-live="repair-label"]');
+      if (repairButton) {
+        const left = Math.max(0, Number(ctx.repairLeft) || 0);
+        repairButton.textContent = left > 0 ? `Memperbaiki… ${Math.ceil(left)} dtk` : 'Perbaiki sekarang';
+        repairButton.disabled = left > 0;
+      }
     }
 
     if (view.kind === 'ticket' && view.ticket.type === 'config') {

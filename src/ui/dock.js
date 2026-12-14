@@ -79,6 +79,7 @@ export function createDock({ onPreview, onWeather, onCamera, onStyle, onSound, o
     live.setAttribute('aria-pressed', String(!previewing));
     press(weatherBtns, 'weather', s.weatherMode);
     press(camBtns, 'cam', s.camera);
+    document.getElementById('btn-pov')?.setAttribute('aria-pressed', String(s.camera === 'pov'));
     press(styleBtns, 'style', s.quality === 'low' ? 'low' : 'realism');
     if (s.sound) press(soundBtns, 'sound', s.sound);
     blueprintBtn?.setAttribute('aria-pressed', String(Boolean(s.blueprint)));

@@ -29,10 +29,13 @@ test('hanya tiket NOC/SOC yang membuka antrean sendiri', () => {
 });
 
 test('buka otomatis hanya bila sedang dikecilkan', () => {
-  const noc = { type: 'noc', state: 'open' };
+  const noc = { id: 'T-1', type: 'noc', state: 'open' };
   assert.equal(shouldAutoOpen(true, [noc]), true);
   assert.equal(shouldAutoOpen(false, [noc]), false);
-  assert.equal(shouldAutoOpen(true, [{ type: 'rtnet', state: 'open' }]), false);
+  assert.equal(shouldAutoOpen(true, [{ id: 'T-2', type: 'rtnet', state: 'open' }]), false);
+  // Tiket NOC yang sudah ada saat dikecilkan tidak membuka antrean lagi.
+  assert.equal(shouldAutoOpen(true, [noc], new Set(['T-1'])), false);
+  assert.equal(shouldAutoOpen(true, [noc, { id: 'T-3', type: 'soc', state: 'open' }], new Set(['T-1'])), true);
 });
 
 test('pilihan kecilkan dibaca dan ditulis dengan aman', () => {

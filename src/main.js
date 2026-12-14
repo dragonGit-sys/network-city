@@ -134,6 +134,9 @@ import { createTutorialUi } from './ui/tutorial.js';
 import { stepGuide, MODALS, STEP_MODALS, consequenceModal } from './ui/tutorial-content.js';
 
 // Parameter URL untuk uji tampilan & tangkapan layar (mis. ?quality=high&hour=18&cam=ortho).
+import { createPov } from './pov/index.js';
+import { createSiteWork, rideableTicket, vanBusyWith, rideStatusText, REPAIR_SECONDS } from './pov/site-work.js';
+import { yawToFace } from './pov/player.js';
 import { isSoftwareGpu } from './render/quality.js';
 const params = new URLSearchParams(window.location.search);
 const forcedQuality = ['high', 'mid', 'low'].includes(params.get('quality')) ? params.get('quality') : null;
@@ -145,6 +148,10 @@ const fogEnabled = params.get('fog') !== '0';
 
 const canvas = document.getElementById('viewport');
 let viewport = null;
+/** POV teknisi (Fase 1): kamera orang pertama/ketiga di kota yang sama. */
+let pov = null;
+const povOff = params.get('pov') === 'off';
+const povViewParam = params.get('povView') === 'first' ? 'first' : null;
 /** Awan penutup area luar Zona Inti (murni visual). */
 let cloudSea = null;
 let gameLoop = null;
@@ -164,7 +171,18 @@ let bubbles = null; // balon status rumah (sprite)
 let bubbleTimer = 0;
 let blueprint = null; // mode blueprint (kota putih + jaringan biru)
 let blueprintLocked = false; // dikunci pemain lewat B atau dock; alat kabel menyalakannya sementara
+/** Interior POP (ruang server + lab splice). Dimuat lazy saat pertama dimasuki. */
+let interior = null;
+let interiorBusy = false;
+/** Pemain masuk dari POV: setelah keluar dari POP, POV dilanjutkan. */
+let interiorReturnPov = false;
 let van = null;
+/** Tiket yang sedang dilayani van (hanya ada satu van). */
+let vanTicketId = null;
+/** Id tiket yang sedang diselesaikan di lokasi; van pulang dulu, bukan langsung hilang. */
+let vanGoingHome = null;
+/** Timer perbaikan 4 dtk dan jaring pengaman 10 dtk setelah turun dari van. */
+const siteWork = createSiteWork();
 /** Van tambahan untuk tiket NOC yang diserahkan ke kru (kosmetik; hasilnya ditentukan state). */
 const crewVans = [];
 let traffic = null;
@@ -186,6 +204,8 @@ let pendingDemolishId = null;
 let preview = null;
 let dragging = null; // { id, kind } saat menggeser rencana/tiang
 let hudTimer = 0;
+/** Status beku frame terakhir; dipakai POV di render (20 Hz vs 60 Hz). */
+let simulationFrozen = false;
 let overlayTimer = 0;
 // Biaya frame terakhir saat modal terbuka. Di perangkat lemah (renderer
 // perangkat lunak) jeda digandakan supaya thread utama tidak selalu sibuk.
@@ -214,6 +234,10 @@ function changeSound(mode, { announce = true } = {}) {
   sfx.click();
   if (announce) hud.toast(SOUND_LABEL[mode][0], SOUND_LABEL[mode][1], '');
 }
+
+/** Kamera atas setelah keluar POV: jarak dan elevasi yang nyaman. */
+const RETURN_POV_DIST = 220;
+const RETURN_POV_EL = 0.9;
 
 const NODE_TOOLS = ['odc', 'odp', 'pole', 'tower'];
 const CABLE_DRAG_TOOLS = ['feeder', 'distribusi'];
@@ -353,8 +377,9 @@ const dcUi = createDataCenter({
   onGo: (kind, id) => goFromDataCenter(kind, id),
   onAction: (kind, id) => crewAction(kind, id),
   onClose: () => {
-    // Keluar dari data center: panel POP muncul lagi tanpa komentar penasihat.
-    if (game?.status === 'playing') {
+    // Keluar dari data center: panel POP muncul lagi tanpa komentar penasihat. Bila pemain
+    // membukanya dari PC di dalam POP, ia tetap di dalam ruangan.
+    if (game?.status === 'playing' && !interior?.isActive()) {
       selectedNodeId = 'POP';
       view?.setSelected('POP');
       panels.render({ kind: 'node', node: topology.pop }, buildContext());
@@ -577,6 +602,60 @@ async function boot() {
     });
     document.getElementById('compass').addEventListener('click', () => rig?.faceNorth());
 
+    if (!povOff) {
+      pov = createPov({
+        viewport,
+        canvas,
+        site: topology.site,
+        reducedMotion: Boolean(reducedMotion?.matches),
+        initialView: povViewParam,
+        onInspect: (id) => {
+          if (game?.status !== 'playing') return;
+          // Di POV, E di POP masuk ke dalam gedungnya (selama tutorial tetap membuka panel biasa).
+          if (id === 'POP' && enterPop()) return;
+          selectNode(id, false);
+        },
+        onActive: (active) => {
+          rig.enabled = !active;
+          document.getElementById('app')?.classList.toggle('pov-on', active);
+          document.getElementById('btn-pov')?.setAttribute('aria-pressed', String(active));
+          if (bubbles) bubbles.group.visible = !active;
+          if (active) {
+            document.getElementById('pov-hud')?.removeAttribute('hidden');
+            // Pemain kembali ke lapangan: van tidak perlu menyelesaikan sendiri.
+            siteWork.disarmFallback();
+            hud.unpinToast('site-fallback');
+          }
+        },
+        onExit: ({ x, z, yaw, rideTicketId }) => {
+          rig.enabled = true;
+          rig.setCamera(viewport.camera);
+          rig.cur.target.set(x, 0, z);
+          rig.goal.target.set(x, 0, z);
+          rig.cur.dist = RETURN_POV_DIST;
+          rig.goal.dist = RETURN_POV_DIST;
+          rig.cur.el = RETURN_POV_EL;
+          rig.goal.el = RETURN_POV_EL;
+          rig.cur.az = yaw;
+          rig.goal.az = yaw;
+          rig.update(0);
+          if (rideTicketId && van?.state === 'driving') {
+            // Keluar saat masih di jalan: van tetap jalan dan tiket selesai otomatis.
+            const ticket = game?.tickets.find((t) => t.id === rideTicketId);
+            if (ticket) van.hold = false;
+          }
+          if (game?.status === 'playing') armSiteFallback();
+        },
+        onToast: (title, body, tone) => hud.toast(title, body, tone),
+        onRide: (ticketId) => joinVan(ticketId),
+        onSkipRide: () => skipRide(),
+      });
+      document.getElementById('btn-pov')?.addEventListener('click', () => togglePov());
+    } else {
+      const btn = document.getElementById('btn-pov');
+      if (btn) btn.hidden = true;
+    }
+
     applyDebugParams();
 
     gameLoop = startLoop({ onUpdate: update, onRender: render });
@@ -615,10 +694,15 @@ async function boot() {
       hud.hideOverlay();
       beginShift({ tutorial: params.get('tutorial') === '1' });
       if (params.get('demo') === '1') runDemo();
+      // Uji tampilan: masuk POV sesudah demo membangun ODP (bila ada).
+      if (params.get('pov') === '1') autoEnterPov();
+      if (params.get('pov') === 'van') autoPovVan();
+      // Uji tampilan: langsung ke dalam POP (ruang server + lab).
+      if (params.get('pov') === 'interior') enterPop();
     }
     // Kait uji untuk skrip browser saat pengembangan saja (tidak ada di build produksi).
     if (import.meta.env?.DEV) {
-      window.__jw = { get game() { return game; }, get van() { return van; }, get rig() { return rig; }, get bubbles() { return bubbles; }, get blueprint() { return blueprint; }, get view() { return view; }, get viewport() { return viewport; }, spawnTicket, topology, placeAt, handleAction, handleHouseClick, selectNode, selectTicket, setTool, buildCable, saveNow, drainOutbox };
+      window.__jw = { get game() { return game; }, get van() { return van; }, get rig() { return rig; }, get pov() { return pov; }, get interior() { return interior; }, enterPop, dcUi, get siteWork() { return siteWork; }, update, dispatchTechnician, skipRide, joinVan, startSiteRepair, rideStatus, get bubbles() { return bubbles; }, get blueprint() { return blueprint; }, get view() { return view; }, get viewport() { return viewport; }, spawnTicket, topology, placeAt, handleAction, handleHouseClick, selectNode, selectTicket, setTool, buildCable, saveNow, drainOutbox, autoEnterPov };
     }
     window.addEventListener('pagehide', () => saveNow(true));
     document.addEventListener('visibilitychange', () => {
@@ -881,9 +965,179 @@ function applyDebugParams() {
 }
 
 function setCameraMode(mode) {
+  if (pov?.isActive()) pov.exit({ instant: true });
   viewport.setCameraMode(mode);
   rig?.setCamera(viewport.camera);
   sfx.click();
+}
+
+/** Masuk/keluar POV dari tombol dock atau tombol V. */
+function togglePov() {
+  if (!pov || povOff || !game || game.status !== 'playing') return;
+  if (pov.isActive()) {
+    pov.exit();
+    return;
+  }
+  if (hud.isOverlayOpen() || tutorialUi.isModalOpen() || citizenDialog.isOpen() || dcUi.isOpen()) return;
+  if (panels.view) closePanel();
+  const spot = pov.spawnNear(rig.cur.target.x, rig.cur.target.z, rig.cur.az);
+  if (!spot) {
+    hud.toast('Tidak ada tempat berdiri', 'Titik fokus tertutup bangunan. Geser peta ke jalan lalu coba lagi.', 'warn');
+    return;
+  }
+  pov.enter(spot);
+  hud.toast(
+    'POV teknisi',
+    'WASD jalan · Shift lari · F orang ke-1/3 · E periksa · V kembali ke kamera atas.',
+    '',
+  );
+}
+
+/** Titik demo untuk `?pov=1`: POP atau ODP pertama yang sudah dibangun. */
+function autoPovTarget() {
+  if (params.get('povAt') === 'odp') {
+    const built = topology.odps.find((o) => o.status === 'built');
+    if (built) return { x: built.x, z: built.z };
+    // Belum ada ODP terpasang: pakai ODP terdekat dari POP supaya uji tampilan
+    // tetap berada di jalan lingkungan, bukan di tengah blok.
+    let nearest = null;
+    let nearestD = Infinity;
+    for (const o of topology.odps) {
+      const d = Math.hypot(o.x - topology.pop.x, o.z - topology.pop.z);
+      if (d < nearestD) {
+        nearestD = d;
+        nearest = o;
+      }
+    }
+    if (nearest) return { x: nearest.x, z: nearest.z };
+  }
+  return { x: topology.pop.x, z: topology.pop.z };
+}
+
+/** Masuk POV otomatis untuk uji tampilan `?autostart=1&pov=1`. */
+function autoEnterPov() {
+  if (!pov || povOff || params.get('pov') !== '1') return false;
+  if (panels.view) closePanel();
+  const target = autoPovTarget();
+  const spot = pov.spawnNear(target.x, target.z, 0);
+  if (!spot) return false;
+  const yaw = yawToFace(spot.x, spot.z, target.x, target.z);
+  pov.enter({ ...spot, yaw });
+  return true;
+}
+
+/**
+ * Demo `?autostart=1&demo=1&pov=van`: tiket NOC di ODP pertama, van berangkat, dan
+ * pemain langsung menumpang. `&ride=0` hanya mengirim van (pemain tidak ikut).
+ */
+function autoPovVan() {
+  if (!pov || povOff || params.get('pov') !== 'van') return false;
+  const odp = topology.odps.find((o) => o.status === 'built' && o.fed);
+  if (!odp) return false;
+  spawnTicket(game, { type: 'noc', odpId: odp.id, symptom: 'los' });
+  drainOutbox();
+  const ticket = game.tickets.find((t) => t.state === 'open' && t.type === 'noc' && t.payload.odpId === odp.id);
+  if (!ticket) return false;
+  if (!dispatchTechnician(odp.id).ok) return false;
+  if (params.get('ride') !== '0') joinVan(ticket.id);
+  return true;
+}
+
+/**
+ * Masuk ke dalam POP (ruang server + lab splice). Dipanggil dari panel POP, E di POV, atau
+ * `?pov=interior`. Mengembalikan true bila masuknya dimulai; false bila ditolak (tutorial,
+ * modal terbuka, POV dimatikan) supaya pemanggil boleh memakai perilaku lama.
+ */
+function enterPop() {
+  if (!game || game.status !== 'playing' || povOff || interiorBusy || interior?.isActive()) return false;
+  if (hud.isOverlayOpen() || tutorialUi.isModalOpen() || citizenDialog.isOpen() || dcUi.isOpen()) return false;
+  // Selama tutorial POP tetap membuka panel biasa supaya langkahnya tidak terganggu.
+  if (tutorialActive(game)) return false;
+  interiorBusy = true;
+  (async () => {
+    try {
+      if (!interior) {
+        const [{ createInterior }, { interiorScreenData }] = await Promise.all([
+          import('./interior/index.js'),
+          import('./interior/screens-data.js'),
+        ]);
+        interior = createInterior({
+          viewport,
+          canvas,
+          getGame: () => game,
+          isBlocked: () => dcUi.isOpen() || citizenDialog.isOpen(),
+          onActive: (active) => {
+            rig.enabled = !active;
+            document.getElementById('app')?.classList.toggle('interior-on', active);
+            if (bubbles) bubbles.group.visible = !active;
+          },
+          onExit: () => {
+            if (interiorReturnPov) {
+              interiorReturnPov = false;
+              togglePov(); // lanjut berjalan di luar POP, di titik tempat pemain tadi berdiri
+            } else if (game?.status === 'playing') {
+              selectNode('POP', true);
+            }
+          },
+          getScreenData: (g) => interiorScreenData(g),
+          onPc: (id) => openPopPc(id),
+          onToast: (title, body, tone) => hud.toast(title, body, tone),
+          reducedMotion: Boolean(reducedMotionQuery?.matches),
+          lite: viewport.getQuality() === 'low' || Boolean(reducedMotionQuery?.matches),
+        });
+      }
+      interiorReturnPov = Boolean(pov?.isActive());
+      if (interiorReturnPov) pov.exit({ instant: true });
+      closePanel();
+      sfx.click();
+      await interior.enter();
+    } catch (error) {
+      console.error('Gagal masuk POP', error);
+      interiorReturnPov = false;
+      interior?.dispose();
+      interior = null;
+      rig.enabled = true;
+      document.getElementById('app')?.classList.remove('interior-on');
+      hud.toast('Tidak bisa masuk POP', 'Ruangannya gagal dimuat. Coba lagi.', 'bad');
+    } finally {
+      interiorBusy = false;
+    }
+  })();
+  return true;
+}
+
+/** PC di ruang server: PC NOC membuka dashboard, PC Lab membuka terminal lab CHR. */
+function openPopPc(id) {
+  if (!interior?.isActive()) return;
+  if (id === 'pcNoc') {
+    openDataCenter();
+    return;
+  }
+  const term = panels.terminal;
+  interior.openTerminal('PC Lab CHR', term.el);
+  term.print('PC Lab CHR. Ketik "lab connect" untuk menyambung ke router lab, atau "help".', 'dim');
+  term.focus();
+}
+
+/** Node terdekat untuk prompt "E · Periksa …" (belum mengubah gameplay). */
+function nearestPovNode(x, z) {
+  if (!topology) return null;
+  let best = null;
+  for (const node of topology.nodes.values()) {
+    if (node.status === 'plan') continue;
+    const pad = node.kind === 'pop' ? 9 : node.kind === 'odc' ? 2.4 : 0.9;
+    const distance = Math.max(0, Math.hypot(node.x - x, node.z - z) - pad);
+    if (distance > 6) continue;
+    if (!best || distance < best.distance) {
+      best = {
+        id: node.id,
+        label: node.kind === 'pop' ? 'POP' : node.id,
+        verb: node.kind === 'pop' && !povOff && !tutorialActive(game) ? 'Masuk' : 'Periksa',
+        distance,
+      };
+    }
+  }
+  return best;
 }
 
 /** Blueprint menyala bila dikunci pemain atau alat kabel/drop sedang dipakai. */
@@ -1005,6 +1259,9 @@ function cameraFrame() {
 
 function updateNavigation() {
   if (!rig || !city) return;
+  // Saat POV, dock/minimap/skala disembunyikan; jangan menghitung ulang dari
+  // target kamera kota yang sedang tidak dipakai.
+  if (pov?.isActive()) return;
   document.getElementById('compass-needle').style.transform = `rotate(${rig.cur.az}rad)`;
   const mpp = metersPerPixel(rig.cur.dist, FOV, canvas.clientHeight || 800);
   const scale = niceScale(mpp, 90);
@@ -1696,16 +1953,17 @@ function selectTicket(id) {
     panels.render({ kind: 'ticket', ticket }, buildContext());
     // Tiket pasang baru dibuka dengan dialog warga (tiket latihan tutorial tidak).
     if (!ticket.practice && !tutorialActive(game) && stageOf(ticket) === 'request') citizens.openForTicket(ticket);
-  } else if (ticket.type === 'noc') {
+  } else if (ticket.type === 'noc' || ticket.type === 'feeder') {
     tool = 'terminal';
     hud.setTool('terminal');
-    const node = topology.nodes.get(ticket.payload.odpId);
-    selectedNodeId = ticket.payload.odpId;
-    view.setSelected(ticket.payload.odpId);
+    const targetId = alarmNodeId(ticket);
+    const node = topology.nodes.get(targetId);
+    selectedNodeId = targetId;
+    view.setSelected(targetId);
     view.setArea(null);
-    rig.flyTo(node.x, node.z, 190);
+    if (node) rig.flyTo(node.x, node.z, 190);
     panels.render({ kind: 'ticket', ticket }, buildContext());
-    panels.terminal.print(`Alarm ${ticket.payload.odpId} aktif. Ketik "alarms" lalu "ping ${ticket.payload.odpId}".`, 'warn');
+    panels.terminal.print(`Alarm ${targetId} aktif. Ketik "alarms" lalu "ping ${targetId}".`, 'warn');
   } else if (ticket.type === 'config') {
     tool = 'terminal';
     hud.setTool('terminal');
@@ -2149,6 +2407,19 @@ function dispatchTechnician(nodeId) {
   if (!node) return { ok: false, reason: `${nodeId} tidak ada.` };
   const path = findPath(topology.graph, topology.pop.nodeId, node.nodeId);
   if (!path) return { ok: false, reason: `Rute jalan ke ${nodeId} tidak ditemukan.` };
+
+  // Hanya ada satu van. Mengirimnya ke tiket kedua saat masih bertugas akan membatalkan
+  // tiket pertama (penyelesaiannya hanya terjadi saat van tiba), jadi ditolak.
+  const target = game.tickets.find(
+    (t) =>
+      t.state === 'open' &&
+      ((t.type === 'noc' && t.payload.odpId === nodeId) || (t.type === 'feeder' && t.payload.odcId === nodeId)),
+  );
+  const busyWith = target ? vanBusyWith(van, vanTicketId, target.id, isTicketOpen) : null;
+  if (busyWith) {
+    return { ok: false, reason: `Van masih bertugas di ${busyWith}. Tunggu sampai selesai atau serahkan tiket ini ke kru.` };
+  }
+
   const result = dispatchTo(game, nodeId);
   if (!result.ok) return result;
 
@@ -2157,6 +2428,8 @@ function dispatchTechnician(nodeId) {
   sfx.dispatch();
   return { ok: true, eta: van.eta, hops: path.length };
 }
+
+const isTicketOpen = (id) => game?.tickets.some((t) => t.id === id && t.state === 'open') ?? false;
 
 /** Matikan alarm di peta untuk tiket NOC, termasuk seluruh subtree feeder putus. */
 function clearAlarm(ticket) {
@@ -2177,12 +2450,211 @@ function sendVan(ticket, path = null) {
   if (!target || !route) return false;
   van.send(pathToPoints(topology.graph, route), {
     onArrive: () => {
+      if (ticket.payload.ride) {
+        arriveWithPov(ticket, target);
+        return;
+      }
       resolveNoc(game, ticket.id);
       view.pulseAt(target.x, target.z, 0x5fd393);
     },
   });
+  vanTicketId = ticket.id;
   van.speedMul = weatherModifiers(game.weather).vanSpeedMul;
   return true;
+}
+
+/** Pemain ikut van. POV dinyalakan bila perlu, lalu kamera menempel pada van. */
+function joinVan(ticketId) {
+  if (!game || !van || !pov) {
+    hud?.toast('POV Teknisi tidak aktif', 'Muat tanpa ?pov=off untuk ikut van.', 'warn');
+    return false;
+  }
+  const ticket =
+    game.tickets.find((t) => t.id === ticketId && t.state === 'open') ??
+    (panels.view?.kind === 'ticket' ? panels.view.ticket : activeTicket(game));
+  if (!ticket || (ticket.type !== 'noc' && ticket.type !== 'feeder')) return false;
+  if (!ticket.payload.dispatched) {
+    hud.toast('Teknisi belum berangkat', 'Kirim teknisi dulu dari panel tiket.', 'warn');
+    return false;
+  }
+  if (!rideableTicket(ticket)) {
+    hud.toast('Tidak bisa ikut van', 'Tiket ini ditangani kru atau latihan, jadi van-nya berjalan sendiri.', 'warn');
+    return false;
+  }
+  // Van harus sedang menuju tiket INI, bukan pulang atau melayani tiket lain.
+  if (van.state !== 'driving' || van.returning || vanTicketId !== ticket.id) {
+    hud.toast('Van tidak bisa dinaiki', 'Van sudah tiba, sedang pulang, atau bertugas di tiket lain.', 'warn');
+    return false;
+  }
+  if (!ticket.payload.ride) game.stats.povRides = (game.stats.povRides ?? 0) + 1;
+  ticket.payload.ride = true;
+  van.holdAtArrival();
+  if (!pov.isActive()) {
+    const ok = pov.enterAt(van.x, van.z, van.heading);
+    if (!ok) {
+      ticket.payload.ride = false;
+      van.hold = false;
+      return false;
+    }
+  }
+  pov.rideVan(van, ticket.id);
+  closePanel();
+  hud.toast('Ikut van', `Menuju ${alarmNodeId(ticket)} · ${Math.max(1, Math.round(van.eta))} detik.`, 'ok');
+  return true;
+}
+
+/** Van berhenti dan pemain turun; tiket tetap terbuka sampai diperbaiki. */
+function arriveWithPov(ticket, target) {
+  ticket.payload.ride = false;
+  if (!pov?.isActive()) {
+    // Pemain keluar dari POV saat di jalan: selesaikan seperti jalur lama.
+    resolveNoc(game, ticket.id);
+    drainOutbox();
+    van.release();
+    return;
+  }
+  const spot = pov.spawnNear(target.x, target.z, 0) ?? { x: van.x, z: van.z };
+  const yaw = Math.atan2(-(target.x - spot.x), -(target.z - spot.z));
+  const at = pov.arriveFromVan({ x: spot.x, z: spot.z, yaw });
+  ticket.payload.onSite = true;
+  van.holdAtArrival();
+  view.pulseAt(target.x, target.z, 0x5fd393);
+  hud.toast('Tiba di lokasi', `${target.id} · tekan Perbaiki sekarang di panel tiket.`, 'ok');
+  if (panels.view?.kind === 'ticket' && panels.view.ticket.id === ticket.id) {
+    panels.refresh(buildContext());
+  } else {
+    selectTicket(ticket.id);
+  }
+  refreshBubbles();
+  return at;
+}
+
+/** Jaring pengaman: tiket yang sudah di lokasi diselesaikan van bila pemain pergi. */
+function armSiteFallback() {
+  if (!game) return;
+  const onSite = game.tickets.find((t) => t.state === 'open' && t.payload?.onSite);
+  if (onSite) siteWork.armFallback(onSite.id, game.elapsed);
+}
+
+function startSiteRepair() {
+  const ticket = panels.view?.kind === 'ticket' ? panels.view.ticket : activeTicket(game);
+  if (!ticket || (ticket.type !== 'noc' && ticket.type !== 'feeder')) return false;
+  if (ticket.state !== 'open' || !ticket.payload.onSite) return false;
+  if (!siteWork.startRepair(ticket.id, game.elapsed)) return false;
+  pov?.setWorking(true);
+  hud.toast('Perbaikan dimulai', `${alarmNodeId(ticket)} · teknisi bekerja ${REPAIR_SECONDS} detik.`, 'warn');
+  if (panels.view?.kind === 'ticket') panels.refresh(buildContext());
+  return true;
+}
+
+/** Van pulang ke data center lewat jalur yang sama, lalu menghilang. */
+function sendVanHome(target) {
+  vanTicketId = null;
+  if (!van) return;
+  const route = target ? findPath(topology.graph, target.nodeId, topology.pop.nodeId) : null;
+  if (!route || route.length < 2) {
+    van.release();
+    return;
+  }
+  van.speedMul = weatherModifiers(game.weather).vanSpeedMul;
+  van.sendHome(pathToPoints(topology.graph, route), { onArrive: () => van.release() });
+}
+
+/**
+ * Tutup tiket yang sudah di lokasi (hasil sama dengan jalur otomatis), lalu van pulang.
+ * `vanGoingHome` mencegah handler `resolved` menghilangkan van seketika.
+ */
+function finishAtSite(ticketId, title, body, tone) {
+  const ticket = game.tickets.find((t) => t.id === ticketId && t.state === 'open');
+  if (!ticket) return;
+  const target = topology.nodes.get(alarmNodeId(ticket));
+  vanGoingHome = ticketId;
+  resolveNoc(game, ticketId);
+  drainOutbox();
+  vanGoingHome = null;
+  hud.toast(title, `${alarmNodeId(ticket)} ${body}`, tone);
+  sendVanHome(target);
+}
+
+/** Timer perbaikan 4 dtk dan jaring pengaman 10 dtk; dipanggil setelah stepGame. */
+function updateSiteWork() {
+  if (!game) return;
+  for (const event of siteWork.tick(game.elapsed, isTicketOpen)) {
+    if (event.type === 'repair-lost') {
+      pov?.setWorking(false);
+      if (vanTicketId === event.ticketId) {
+        van?.release();
+        vanTicketId = null;
+      }
+    } else if (event.type === 'repair-done') {
+      pov?.setWorking(false);
+      finishAtSite(event.ticketId, 'Perbaikan selesai', 'pulih · tiket ditutup.', 'ok');
+    } else if (event.type === 'fallback-done') {
+      hud.unpinToast('site-fallback');
+      finishAtSite(event.ticketId, 'Van menyelesaikan perbaikan', 'pulih tanpa menunggu pemain.', '');
+    }
+  }
+  // Kartu hitung mundur saat pemain pergi sebelum memperbaiki.
+  const left = siteWork.fallbackLeft(game.elapsed);
+  if (left == null) {
+    hud.unpinToast('site-fallback');
+  } else {
+    const ticket = game.tickets.find((t) => t.id === siteWork.fallback?.ticketId);
+    hud.pinToast(
+      'site-fallback',
+      `Selesaikan otomatis dalam ${Math.ceil(left)} dtk`,
+      `${ticket ? alarmNodeId(ticket) : 'Lokasi'} · van memperbaiki sendiri karena kamu pergi.`,
+      'warn',
+    );
+  }
+  // Pemain masih menumpang tetapi van sudah dilepas (tiket habis/ditutup): turunkan.
+  if (pov?.isRiding() && van && van.state === 'idle') {
+    pov.arriveFromVan({ x: van.x, z: van.z, yaw: van.heading });
+    hud.toast('Perjalanan dibatalkan', 'Tiketnya sudah tidak aktif, jadi van berhenti.', 'warn');
+  }
+}
+
+/** Bersihkan timer perbaikan/fallback saat tiket ditutup jalur lain. */
+function clearSiteWork(ticketId) {
+  siteWork.cancel(ticketId);
+  if (!siteWork.fallback) hud.unpinToast('site-fallback');
+  pov?.setWorking(false);
+  // Van pulang setelah perbaikan: jangan dihilangkan. Hanya lepas van milik tiket ini;
+  // tiket lain yang ditutup tidak boleh menghentikan van yang sedang bertugas.
+  if (vanGoingHome === ticketId) return;
+  if (van && vanTicketId === ticketId && van.state !== 'idle') {
+    van.release();
+    vanTicketId = null;
+  }
+}
+
+/** Tawaran ikut van untuk HUD POV selama van masih di jalan menuju tiket. */
+function rideOffer() {
+  if (!game || !van || !pov?.isActive() || pov.isRiding() || van.state !== 'driving' || van.returning) return null;
+  const ticket = game.tickets.find(
+    (t) => t.id === vanTicketId && rideableTicket(t) && !t.payload.onSite && !t.payload.ride,
+  );
+  if (!ticket) return null;
+  return {
+    ticketId: ticket.id,
+    text: `Van menuju ${alarmNodeId(ticket)} · ${Math.max(1, Math.ceil(van.eta))} dtk`,
+  };
+}
+
+/** ETA dan tujuan di HUD selama pemain menumpang. */
+function rideStatus() {
+  if (!pov?.isRiding() || !van || van.state !== 'driving') return null;
+  const ticket = game?.tickets.find((t) => t.id === vanTicketId);
+  return rideStatusText(ticket ? alarmNodeId(ticket) : 'lokasi', van.eta);
+}
+
+/**
+ * Lewati sisa perjalanan: van langsung tiba. Hanya saat menumpang, dan jam game
+ * tidak dimajukan (tiket tidak kedaluwarsa karena lompatan ini).
+ */
+function skipRide() {
+  if (!pov?.isRiding() || !van || van.state !== 'driving') return false;
+  return van.skipToEnd();
 }
 
 /**
@@ -2397,15 +2869,25 @@ function handleAction(action) {
   if (action === 'dispatch') {
     const ticket = panels.view?.kind === 'ticket' ? panels.view.ticket : activeTicket(game);
     if (!ticket) return;
-    const odpId = ticket.payload.odpId;
-    const result = dispatchTechnician(odpId);
+    const targetId = alarmNodeId(ticket);
+    const result = dispatchTechnician(targetId);
     if (!result.ok) {
       panels.terminal.print(result.reason, 'bad');
       hud.toast('Gagal kirim teknisi', result.reason, 'bad');
     } else {
-      panels.terminal.print(`dispatch ${odpId} — ETA ${Math.round(result.eta)} detik.`, 'ok');
-      hud.toast('Teknisi berangkat', `Menuju ${odpId} · ${Math.round(result.eta)} detik`, 'warn');
+      panels.terminal.print(`dispatch ${targetId} — ETA ${Math.round(result.eta)} detik.`, 'ok');
+      hud.toast('Teknisi berangkat', `Menuju ${targetId} · ${Math.round(result.eta)} detik. Ikut van lewat tombol di panel atau POV.`, 'warn');
+      if (pov?.isActive()) pov.setRideOffer(rideOffer());
     }
+    return;
+  }
+  if (action === 'join-van') {
+    const ticket = panels.view?.kind === 'ticket' ? panels.view.ticket : activeTicket(game);
+    joinVan(ticket?.id);
+    return;
+  }
+  if (action === 'repair-noc') {
+    startSiteRepair();
     return;
   }
   if (action.startsWith('soc:')) {
@@ -2421,6 +2903,10 @@ function handleAction(action) {
   }
   if (action === 'dc-open') {
     openDataCenter();
+    return;
+  }
+  if (action === 'pop-enter') {
+    if (!enterPop()) hud.toast('Belum bisa masuk POP', 'Selesaikan tutorial dulu, atau tutup jendela yang terbuka.', 'warn');
     return;
   }
   if (action === 'citizen') {
@@ -2520,7 +3006,7 @@ function closePanel() {
 function buildContext() {
   const ticket = activeTicket(game);
   let vanState = null;
-  if (ticket?.type === 'noc') {
+  if (ticket?.type === 'noc' || ticket?.type === 'feeder') {
     if (van?.state === 'driving') {
       vanState = { text: `Menuju lokasi · ${countdown(van.eta)}`, tone: 'warn' };
     } else if (ticket.payload.dispatched) {
@@ -2537,6 +3023,10 @@ function buildContext() {
     preview,
     vanState,
     diagnosed: Boolean(ticket?.payload?.diagnosed),
+    onSite: Boolean(ticket?.payload?.onSite),
+    repairLeft: siteWork.repairLeft(ticket?.id, game.elapsed),
+    povEnabled: Boolean(pov),
+    povActive: Boolean(pov?.isActive()),
   };
 }
 
@@ -2576,7 +3066,14 @@ function updateHint() {
 
 function update(dt) {
   if (!game) return;
-  rig.update(dt);
+  // POV tidak boleh bertahan di balik kartu/modal atau saat shift berakhir.
+  if (
+    pov?.isActive() &&
+    (game.status !== 'playing' || hud.isOverlayOpen() || tutorialUi.isModalOpen() || citizenDialog.isOpen() || dcUi.isOpen())
+  ) {
+    pov.exit({ instant: true });
+  }
+  if (!pov?.isActive()) rig.update(dt);
   if (van) van.speedMul = weatherModifiers(game.weather).vanSpeedMul;
   van?.update(dt * game.speed);
   for (let i = crewVans.length - 1; i >= 0; i -= 1) {
@@ -2588,7 +3085,9 @@ function update(dt) {
     }
   }
   // Overlay atau modal tutorial terbuka = simulasi berhenti (pemain sedang membaca).
-  const frozen = hud.isOverlayOpen() || tutorialUi.isModalOpen() || citizenDialog.isOpen() || dcUi.isOpen();
+  // Di dalam POP simulasi berhenti (pemain sedang berlatih), seperti saat dashboard terbuka.
+  const frozen = hud.isOverlayOpen() || tutorialUi.isModalOpen() || citizenDialog.isOpen() || dcUi.isOpen() || Boolean(interior?.isActive());
+  simulationFrozen = frozen;
   const alive = (frozen ? 1 : game.speed) * dt;
   traffic?.update(alive);
   rail?.update(alive);
@@ -2596,22 +3095,28 @@ function update(dt) {
   if (!frozen) {
     stepGame(game, dt);
     drainOutbox();
+    updateSiteWork();
   }
 
   if (game.status === 'playing') {
     autosaveTimer += dt;
     if (autosaveTimer >= 10 || (saveDirty && autosaveTimer >= 1)) saveNow();
   }
-  viewport.setClock(game.clock, alive === 0 ? 0 : alive, rig.cur.target, game.weather.kind);
+  if (pov?.isActive()) {
+    pov.setRideOffer(rideOffer());
+    pov.setRideStatus(rideStatus());
+  }
+  const target = pov?.isActive() ? pov.focus : rig.cur.target;
+  const listenerDist = pov?.isActive() ? 60 : rig.cur.dist;
+  viewport.setClock(game.clock, alive === 0 ? 0 : alive, target, game.weather.kind);
 
-  const target = rig.cur.target;
   ambient.update(dt, {
     weather: game.weather.kind,
     hour: viewport.getSkyHour(),
     active: game.status === 'playing' && !game.paused && !frozen,
     works: game.works,
     builds: game.builds.map((id) => topology.nodes.get(id)).filter(Boolean),
-    listener: { x: target.x, z: target.z, dist: rig.cur.dist },
+    listener: { x: target.x, z: target.z, dist: listenerDist },
   });
 }
 
@@ -2638,12 +3143,24 @@ function render(dt) {
     viewport.render(null);
     return;
   }
+  // Di dalam POP kota tidak digambar; interior memakai renderer yang sama.
+  if (interior?.isActive()) {
+    interior.updateFrame(dt);
+    return;
+  }
   if (hud?.isOverlayOpen()) {
     overlayTimer += dt;
     if (overlayTimer < (overlayFrameCost > 250 ? 1 : 0.25)) return;
     overlayTimer = 0;
   }
   const frameStart = performance.now();
+  let povActive = Boolean(pov?.isActive());
+  if (povActive) {
+    pov.updateFrame(dt, { blocked: simulationFrozen || Boolean(panels.view) });
+    pov.setNearby(pov.isRiding() ? null : nearestPovNode(pov.position.x, pov.position.z));
+    povActive = Boolean(pov.isActive());
+  }
+  const viewDist = povActive ? 90 : rig.cur.dist;
   view.update(dt, viewport.camera, canvas.clientWidth, canvas.clientHeight, game.elapsed);
   // Balon dihitung ulang tiap 0,4 dtk (tenggat tiket berubah seiring waktu); digambar tiap frame.
   bubbleTimer += dt;
@@ -2653,11 +3170,11 @@ function render(dt) {
     syncBlueprint(); // alat bisa berubah lewat tiket (terminal) tanpa melewati setTool
     blueprint?.tick();
   }
-  bubbles.update(dt, viewport.camera, canvas.clientHeight, rig.cur.dist);
+  bubbles.update(dt, viewport.camera, canvas.clientHeight, viewDist);
   city.setNight(viewport.getNight());
   streetLights?.setNight(viewport.getNight());
   if (cloudSea?.enabled) cloudSea.update(dt, viewport.scene.fog.color);
-  viewport.render(rig.cur.target, { dist: rig.cur.dist });
+  viewport.render(povActive ? pov.focus : rig.cur.target, { dist: viewDist });
 
   hudTimer += dt;
   if (hudTimer > 0.08) {
@@ -2943,6 +3460,7 @@ function handleEvent(event) {
         'ok',
       );
       if (event.ticket.type === 'noc' || event.ticket.type === 'feeder') clearAlarm(event.ticket);
+      if (event.ticket.type === 'noc' || event.ticket.type === 'feeder') clearSiteWork(event.ticket.id);
       if (event.ticket.type === 'rtnet' && !event.ticket.practice) {
         const said = citizens.thanks(event.ticket);
         hud.toast(said.title, said.body, event.ticket.payload.promise?.met === false ? 'warn' : 'ok');
@@ -2964,6 +3482,7 @@ function handleEvent(event) {
       hud.toast('Tiket gagal', event.reason ?? 'Melewati tenggat', 'bad');
       speak({ kind: 'expired', ticket: event.ticket }, 'event');
       if (event.ticket.type === 'noc' || event.ticket.type === 'feeder') clearAlarm(event.ticket);
+      if (event.ticket.type === 'noc' || event.ticket.type === 'feeder') clearSiteWork(event.ticket.id);
       if (panels.view?.kind === 'ticket' && panels.view.ticket.id === event.ticket.id) closePanel();
       refreshCandidates();
       break;
@@ -3116,6 +3635,49 @@ window.addEventListener('keydown', (event) => {
   if (tutorialUi.isModalOpen()) return; // modal tutorial menangani Esc/Enter sendiri
   if (citizenDialog.isOpen()) return; // dialog warga: 1–4 dan Esc ditangani di dalamnya
   if (dcUi.isOpen()) return; // dashboard data center menangani Esc dan tabnya sendiri
+
+  // Di dalam POP: V/Esc keluar (Esc menutup modal papan/hasil/terminal dulu). Sisa pintasan
+  // peta tidak berlaku; WASD/E/F ditangani input interior sendiri.
+  if (interior?.isActive()) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!interior.closeModal()) interior.leave('esc');
+    } else if ((event.key === 'v' || event.key === 'V') && !interior.isModalOpen()) {
+      event.preventDefault();
+      interior.leave('v');
+    }
+    return;
+  }
+
+  if (pov?.isActive()) {
+    if (event.key === 'v' || event.key === 'V') {
+      event.preventDefault();
+      togglePov();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (panels.view) closePanel();
+      else togglePov();
+      return;
+    }
+    if (event.code === 'Space') {
+      event.preventDefault();
+      togglePause();
+      return;
+    }
+    if ((event.key === 'x' || event.key === 'X') && !event.repeat) {
+      if (skipRide()) event.preventDefault();
+      return;
+    }
+    // Sisa pintasan peta (R/B/C/G/M/1–3) tidak berlaku saat berjalan di POV.
+    return;
+  }
+  if ((event.key === 'v' || event.key === 'V') && !povOff) {
+    event.preventDefault();
+    togglePov();
+    return;
+  }
 
   const ticket = activeTicket(game);
   const socOpen = panels.view?.kind === 'ticket' && panels.view.ticket.type === 'soc';

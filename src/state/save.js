@@ -157,6 +157,14 @@ export function restoreGame(game, data, { reset = false } = {}) {
   // Simpanan lama belum punya pemasaran: pakai nilai awal yang aman.
   game.marketing = { ...createMarketing(), ...(game.marketing ?? {}) };
   game.tickets = plain(data.tickets);
+  // Penanda sesi POV (naik van, sudah di lokasi) tidak berlaku setelah muat: van dikirim
+  // ulang dari data center, jadi pemain belum menumpang dan belum berada di lokasi.
+  for (const ticket of game.tickets) {
+    if (ticket?.payload) {
+      delete ticket.payload.ride;
+      delete ticket.payload.onSite;
+    }
+  }
   game.outbox = [];
   game.routeCache = new Map();
   if (Number.isFinite(data.rng)) game.rng = mulberry32(data.rng);

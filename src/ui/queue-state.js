@@ -16,9 +16,14 @@ export function hasAutoOpenTicket(tickets = []) {
   return tickets.some((t) => t && t.state === 'open' && AUTO_OPEN_TYPES.includes(t.type));
 }
 
-/** Antrean harus terbuka lagi bila sedang dikecilkan dan tiket penting baru masuk. */
-export function shouldAutoOpen(minimized, tickets = []) {
-  return Boolean(minimized) && hasAutoOpenTicket(tickets);
+/**
+ * Antrean terbuka lagi bila sedang dikecilkan dan tiket NOC/SOC *baru* masuk.
+ * `seen` = id tiket yang sudah ada saat pemain mengecilkan antrean; tiket lama
+ * tidak boleh membuka antrean lagi, kalau tidak tombol kecilkan tidak berguna.
+ */
+export function shouldAutoOpen(minimized, tickets = [], seen = new Set()) {
+  if (!minimized) return false;
+  return tickets.some((t) => t && !seen.has(t.id) && hasAutoOpenTicket([t]));
 }
 
 export function loadMinimized(read) {

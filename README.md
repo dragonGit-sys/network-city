@@ -207,3 +207,12 @@ mencetak sebaran Rx/tingkat rantai 1–5 ODC di tiga cuaca: rantai 1–2 sehat, 
 
 Antrean tiket di desktop bisa dikecilkan lewat tombol `–` (pilihan diingat, dan antrean
 terbuka sendiri saat tiket NOC/SOC masuk).
+
+## Jelajahi POP (interior)
+
+Dari panel POP pilih **Jelajahi POP**, atau berdiri di dekat gedung POP saat mode POV (V) lalu tekan **E**. Di dalam ada ruang server (monitor alarm nyata, PC NOC untuk dashboard, PC Lab untuk terminal CHR) dan lab splice 8 tahap dengan papan kasus latihan.
+
+- WASD jalan, Shift lari, F ganti sudut pandang, E interaksi, V atau Esc keluar.
+- Simulasi berhenti selama di dalam. Latihan tidak memberi uang.
+- Demo cepat: `?autostart=1&demo=1&pov=interior`. `?pov=off` mematikan fitur ini.
+- Mekanik lab splice mengikuti repo [alfiiinur/fo-website](https://github.com/alfiiinur/fo-website) (milik pemilik proyek); dunia 3D-nya ditulis ulang ringkas.
