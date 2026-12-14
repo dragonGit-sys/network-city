@@ -90,6 +90,7 @@ export function createHud({
   const levelName = $('m-level-name');
 
   let renderedSignature = '';
+  let lastGame = null;
   let minimized = canMinimize(window.innerWidth) && loadMinimized((key) => localStorage.getItem(key));
 
   function applyQueueMin() {
@@ -97,8 +98,12 @@ export function createHud({
     if (queueChip) queueChip.hidden = !minimized;
   }
 
+  // Tiket yang sudah ada saat antrean dikecilkan: tidak membuka antrean lagi.
+  let seenWhenMin = new Set();
+
   function minimizeQueue(next) {
     minimized = canMinimize(window.innerWidth) ? next : false;
+    if (minimized) seenWhenMin = new Set((lastGame?.tickets ?? []).filter((t) => t.state === 'open').map((t) => t.id));
     saveMinimized((key, value) => localStorage.setItem(key, value), minimized);
     applyQueueMin();
   }
@@ -107,7 +112,12 @@ export function createHud({
   let timerNodes = [];
 
   $('btn-tickets').addEventListener('click', onToggleQueue);
-  $('queue-close').addEventListener('click', onToggleQueue);
+  // Di desktop antrean selalu tampil (kelas `open` hanya berlaku di ponsel), jadi
+  // "Tutup" di desktop mengecilkannya ke tombol "Antrean".
+  $('queue-close').addEventListener('click', () => {
+    if (canMinimize(window.innerWidth)) minimizeQueue(true);
+    else onToggleQueue();
+  });
   $('queue-min')?.addEventListener('click', () => minimizeQueue(true));
   queueChip?.addEventListener('click', () => {
     minimizeQueue(false);
@@ -264,7 +274,10 @@ export function createHud({
   function setTickets(game) {
     const open = game.tickets.filter((t) => t.state === 'open');
     if (queueChipCount) queueChipCount.textContent = String(open.length);
-    if (shouldAutoOpen(minimized, open)) {
+    // Antrean dikecilkan sejak muat ulang: tiket yang sudah ada dianggap terlihat.
+    if (minimized && !lastGame) seenWhenMin = new Set(open.map((t) => t.id));
+    lastGame = game;
+    if (shouldAutoOpen(minimized, open, seenWhenMin)) {
       minimizeQueue(false);
       toggleQueue(true);
     }
@@ -369,11 +382,48 @@ export function createHud({
     if (tone) el.dataset.tone = tone;
     el.innerHTML = `<strong>${escapeHtml(title)}</strong>${body ? `<span>${escapeHtml(body)}</span>` : ''}`;
     toasts.appendChild(el);
-    while (toasts.children.length > 4) toasts.firstElementChild.remove();
+    // Toast yang disematkan (pin) tidak ikut terbuang oleh batas empat toast.
+    while (toasts.children.length > 4) {
+      const old = [...toasts.children].find((c) => !c.hasAttribute('data-pinned'));
+      if (!old) break;
+      old.remove();
+    }
     window.setTimeout(() => {
       el.classList.add('leaving');
       window.setTimeout(() => el.remove(), 260);
     }, 5200);
+  }
+
+  const pinned = new Map();
+
+  /**
+   * Toast yang menetap dan isinya bisa diperbarui (mis. hitung mundur). Dibuat saat
+   * pertama dipanggil dengan `key` itu; panggilan berikutnya hanya menulis ulang teks.
+   */
+  function pinToast(key, title, body = '', tone = '') {
+    let el = pinned.get(key);
+    if (!el || !el.isConnected) {
+      el = document.createElement('div');
+      el.className = 'toast';
+      el.dataset.pinned = key;
+      el.innerHTML = '<strong></strong><span></span>';
+      toasts.appendChild(el);
+      pinned.set(key, el);
+    }
+    if (tone) el.dataset.tone = tone;
+    else delete el.dataset.tone;
+    const strong = el.firstElementChild;
+    const span = el.lastElementChild;
+    if (strong.textContent !== title) strong.textContent = title;
+    if (span.textContent !== body) span.textContent = body;
+  }
+
+  function unpinToast(key) {
+    const el = pinned.get(key);
+    pinned.delete(key);
+    if (!el) return;
+    el.classList.add('leaving');
+    window.setTimeout(() => el.remove(), 260);
   }
 
   let overlayToken = 0;
@@ -757,6 +807,8 @@ export function createHud({
     setHint,
     setLab,
     toast,
+    pinToast,
+    unpinToast,
     toggleQueue,
     closeQueue,
     showOverlay,

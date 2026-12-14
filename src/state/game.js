@@ -145,7 +145,7 @@ export function createGame(topology, seed = 987654, { level = null, mode = 'camp
     nextSpawn: 5,
     nextTicketId: 1000,
     outbox: [],
-    stats: { installed: 0, fixed: 0, mitigated: 0, configured: 0, expired: 0, wrong: 0, galian: 0, dropMeters: 0, dropCost: 0 },
+    stats: { installed: 0, fixed: 0, mitigated: 0, configured: 0, expired: 0, wrong: 0, galian: 0, dropMeters: 0, dropCost: 0, povRides: 0 },
     today: { income: 0, expense: 0, completed: 0 },
     history: [],
     works: [],

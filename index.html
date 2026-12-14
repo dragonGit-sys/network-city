@@ -303,9 +303,10 @@
             <button class="seg-btn" type="button" data-weather="badai" aria-pressed="false"><span data-icon="warning" data-icon-size="14" aria-hidden="true"></span> Badai</button>
           </div>
           <p class="dock-note" id="dock-weather-note">Cuaca normal.</p>
-          <div class="dock-row seg two" role="group" aria-label="Kamera">
+          <div class="dock-row seg three" role="group" aria-label="Kamera">
             <button class="seg-btn" type="button" data-cam="persp" aria-pressed="true">Perspektif</button>
             <button class="seg-btn" type="button" data-cam="ortho" aria-pressed="false">Ortho</button>
+            <button class="seg-btn" id="btn-pov" type="button" aria-pressed="false">POV <kbd>V</kbd></button>
           </div>
           <div class="dock-row seg two" role="group" aria-label="Kualitas render">
             <button class="seg-btn" type="button" data-style="realism" aria-pressed="true"><span data-icon="sun" data-icon-size="13" aria-hidden="true"></span> Realism</button>
@@ -407,6 +408,75 @@
       </div>
 
       <div class="toasts" id="toasts" aria-live="polite"></div>
+
+      <div id="pov-hud" hidden data-view="third">
+        <div class="pov-top">
+          <span class="pov-chip"><i aria-hidden="true"></i> POV Teknisi <b id="pov-view-label">Orang ke-3</b></span>
+          <span class="pov-help" id="pov-help">WASD jalan · Shift lari · F orang ke-1 · E periksa · V kembali ke atas</span>
+          <span class="pov-eta" id="pov-eta" hidden role="status"></span>
+          <button class="pov-skip" id="pov-skip" type="button" hidden>Lewati perjalanan <kbd>X</kbd></button>
+        </div>
+
+        <div class="pov-crosshair" aria-hidden="true"><i></i></div>
+        <div class="pov-prompt" id="pov-prompt" hidden>
+          <kbd>E</kbd>
+          <span id="pov-prompt-text">Periksa ODP</span>
+          <em id="pov-prompt-dist"></em>
+        </div>
+        <div class="pov-ride" id="pov-ride" hidden>
+          <span id="pov-ride-text">Van teknisi berangkat</span>
+          <button type="button" id="pov-ride-join"><b>Ikut van</b><small>ke lokasi</small></button>
+        </div>
+        <div class="pov-cabin" id="pov-cabin" hidden aria-hidden="true">
+          <span id="pov-cabin-label">Kabin teknisi</span>
+          <i></i>
+        </div>
+        <div class="pov-touch">
+          <div class="pov-stick" id="pov-stick" aria-hidden="true"><i id="pov-stick-knob"></i></div>
+          <div class="pov-actions">
+            <button type="button" id="pov-btn-e" aria-label="Periksa"><b>E</b><small>Periksa</small></button>
+            <button type="button" id="pov-btn-f" aria-label="Ganti sudut pandang"><b>F</b><small>Orang ke-1</small></button>
+            <button type="button" id="pov-btn-v" aria-label="Kembali ke kamera atas"><b>V</b><small>Atas</small></button>
+          </div>
+        </div>
+      </div>
+
+      <div id="interior-hud" hidden data-view="third">
+        <div class="int-top">
+          <span class="int-chip"><i aria-hidden="true"></i> Dalam POP <b id="int-view-label">Orang ke-3</b></span>
+          <span class="int-help" id="int-help">WASD jalan · Shift lari · F sudut pandang · E interaksi · V/Esc keluar</span>
+        </div>
+        <aside class="int-steps" id="int-steps" aria-label="Langkah splicing" hidden>
+          <p class="int-steps-title" id="int-steps-title">Lab Splice</p>
+          <p class="int-case" id="int-case" hidden></p>
+          <ol class="int-step-list" id="int-step-list"></ol>
+          <div class="int-step-card" id="int-step-card"></div>
+        </aside>
+        <div class="int-prompt" id="int-prompt" hidden>
+          <kbd>E</kbd>
+          <span id="int-prompt-text"></span>
+        </div>
+        <div class="int-work" id="int-work" hidden role="status">
+          <span id="int-work-text"></span>
+          <div class="int-bar"><i id="int-work-bar"></i></div>
+        </div>
+        <div class="int-reading" id="int-reading" hidden role="status"></div>
+        <div class="int-modal" id="int-board" hidden role="dialog" aria-modal="true" aria-label="Papan kasus latihan"></div>
+        <div class="int-modal" id="int-result" hidden role="dialog" aria-modal="true" aria-label="Hasil splicing"></div>
+        <div class="int-modal int-terminal" id="int-terminal" hidden role="dialog" aria-modal="true" aria-label="Terminal lab">
+          <div class="int-terminal-head"><b id="int-terminal-title">PC Lab CHR</b><button type="button" id="int-terminal-close" aria-label="Tutup terminal">Tutup <kbd>Esc</kbd></button></div>
+          <div class="int-terminal-slot" id="int-terminal-slot"></div>
+        </div>
+        <div class="int-touch">
+          <div class="int-stick" id="int-stick" aria-hidden="true"><i id="int-stick-knob"></i></div>
+          <div class="int-actions">
+            <button type="button" id="int-btn-e" aria-label="Interaksi"><b>E</b><small>Aksi</small></button>
+            <button type="button" id="int-btn-f" aria-label="Ganti sudut pandang"><b>F</b><small>Sudut</small></button>
+            <button type="button" id="int-btn-v" aria-label="Keluar dari POP"><b>V</b><small>Keluar</small></button>
+          </div>
+        </div>
+      </div>
+      <div class="int-fade" id="int-fade" aria-hidden="true"></div>
 
       <div class="overlay" id="overlay">
         <div class="overlay-card" id="overlay-card"></div>
